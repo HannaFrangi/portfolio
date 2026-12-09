@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { useFrame, type ThreeElements } from "@react-three/fiber";
 import { RoundedBox, useTexture } from "@react-three/drei";
+import { rippleShader, useScreenRipple, type RippleUniforms } from "../ripple";
 import { textureFor, useQuality } from "@/lib/quality";
 import { useFlavor } from "@/lib/theme";
 import {
@@ -315,26 +316,27 @@ function ScrollingScreen({
   height: number;
   scroll?: () => number;
 }) {
+  const { mesh, uniforms } = useScreenRipple(width / height);
   return (
-    <mesh>
+    <mesh ref={mesh}>
       <planeGeometry args={[width, height]} />
       {given ? (
-        <ScreenMaterial texture={given} aspect={width / height} scroll={scroll} />
+        <ScreenMaterial texture={given} aspect={width / height} scroll={scroll} ripple={uniforms} />
       ) : (
-        <LoadedScreen src={src!} aspect={width / height} scroll={scroll} />
+        <LoadedScreen src={src!} aspect={width / height} scroll={scroll} ripple={uniforms} />
       )}
     </mesh>
   );
 }
 
-function LoadedScreen({ src, aspect, scroll }: { src: string; aspect: number; scroll?: () => number }) {
+function LoadedScreen({ src, aspect, scroll, ripple }: { src: string; aspect: number; scroll?: () => number; ripple: RippleUniforms }) {
   const quality = useQuality();
   const texture = useTexture(textureFor(src, quality), (t) => {
     const tex = t as THREE.Texture;
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
   });
-  return <ScreenMaterial texture={texture} aspect={aspect} scroll={scroll} />;
+  return <ScreenMaterial texture={texture} aspect={aspect} scroll={scroll} ripple={ripple} />;
 }
 
 /**
@@ -359,7 +361,17 @@ function holoShader(this: THREE.Material, shader: { uniforms: Record<string, unk
     );
 }
 
-function ScreenMaterial({ texture, aspect, scroll }: { texture: THREE.Texture; aspect: number; scroll?: () => number }) {
+function ScreenMaterial({
+  texture,
+  aspect,
+  scroll,
+  ripple,
+}: {
+  texture: THREE.Texture;
+  aspect: number;
+  scroll?: () => number;
+  ripple: RippleUniforms;
+}) {
   const material = useRef<THREE.MeshBasicMaterial>(null);
   // Each screen gets its own clone, so two screens can show one image at different scroll points.
   const map = useMemo(() => {
@@ -367,6 +379,14 @@ function ScreenMaterial({ texture, aspect, scroll }: { texture: THREE.Texture; a
     t.needsUpdate = true;
     return t;
   }, [texture]);
+  const compile = useMemo(
+    () =>
+      function (this: THREE.Material, shader: Parameters<typeof holoShader>[0]) {
+        holoShader.call(this, shader);
+        rippleShader(shader, ripple, map);
+      },
+    [ripple, map],
+  );
   // Each screen starts its sweep at a different point, so neighbours never flash in sync.
   const id = useId();
   const seed = useMemo(() => Array.from(id).reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 997, 7) / 97, [id]);
@@ -390,7 +410,7 @@ function ScreenMaterial({ texture, aspect, scroll }: { texture: THREE.Texture; a
       m.offset.set(0, (1 - visible) * (1 - s));
     }
   });
-  return <meshBasicMaterial ref={material} map={map} toneMapped={false} onBeforeCompile={holoShader} />;
+  return <meshBasicMaterial ref={material} map={map} toneMapped={false} onBeforeCompile={compile} />;
 }
 
 /** Black glass around the screen, glossy enough to catch the sky. */

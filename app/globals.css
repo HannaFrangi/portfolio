@@ -1534,3 +1534,115 @@ html:where([data-skin="wasteland"]) {
 [data-theme="dark"]:where([data-skin="wasteland"]) #top p.intro-late.md\:hidden {
   background: rgb(20 29 31 / 0.88);
 }
+
+/* ---------------------------------------------------------------------------------------------
+   Kinetics (components/Kinetics.tsx): mouse-only spring motion. Its elements only exist, and
+   html.kinetic is only set, for a fine pointer without reduced motion.
+   --------------------------------------------------------------------------------------------- */
+
+/* The ghost collaborator: a cursor in the accent colour, like someone else in a shared file. */
+.ghost-cursor {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 45;
+  pointer-events: none;
+  transform-origin: 2px 2px;
+  filter: drop-shadow(0 3px 5px rgb(19 24 10 / 0.25));
+  will-change: transform;
+}
+
+.ghost-cursor svg {
+  display: block;
+  margin: -2px 0 0 -2px;
+}
+
+.ghost-cursor path {
+  fill: var(--accent);
+  stroke: #fff;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+/* What it selects: a thin frame with corner handles, as in a design tool. */
+.ghost-select {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 44;
+  pointer-events: none;
+  border: 1px solid var(--accent);
+  opacity: 0;
+  transition: opacity 0.35s var(--ease-out);
+}
+
+.ghost-select[data-on] {
+  opacity: 0.9;
+}
+
+.ghost-select i {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin: -4.5px 0 0 -4.5px;
+  background: var(--paper, #fff);
+  border: 1px solid var(--accent);
+}
+
+.ghost-select i:nth-child(2) { left: 100%; }
+.ghost-select i:nth-child(3) { top: 100%; }
+.ghost-select i:nth-child(4) { left: 100%; top: 100%; }
+
+/* Glass cards catch a light where the cursor is: a faint sheen inside and a specular rim that
+   glows along the edge nearest the cursor, over a fine grain that stops the gradients banding. */
+html.kinetic .clay:not(.fixed) {
+  position: relative;
+}
+
+html.kinetic .clay::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    radial-gradient(420px circle at var(--lx, 50%) var(--ly, 50%), color-mix(in srgb, var(--light, var(--accent)) var(--light-a, 14%), transparent), transparent 70%),
+    url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.05'/%3E%3C/svg%3E");
+  background-size: auto, 160px;
+  /* At rest only the grain shows: the sheen is parked off the card until the cursor arrives. */
+  --lx: 50%;
+  --ly: -200%;
+}
+
+html.kinetic .clay[data-lit]::after {
+  --lx: inherit;
+  --ly: inherit;
+}
+
+/* The rim: a 1.5px ring cut out with a mask, lit by a gradient that sits under the cursor. */
+html.kinetic :where([data-skin="classic"], [data-skin="y2k"]) .clay::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  background: radial-gradient(300px circle at var(--lx, 50%) var(--ly, 50%), var(--accent), color-mix(in srgb, var(--accent) 35%, transparent) 30%, transparent 70%);
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0;
+  transition: opacity 0.5s var(--ease-out);
+}
+
+html.kinetic :where([data-skin="classic"], [data-skin="y2k"]) .clay[data-lit]::before {
+  opacity: 1;
+}
+
+/* Field-journal paper doesn't shine: a warm, low sun across it instead. */
+:where([data-skin="wasteland"]) .clay {
+  --light: rgb(255 196 120);
+  --light-a: 22%;
+}
+
+[data-theme="dark"] .clay {
+  --light-a: 12%;
+}
