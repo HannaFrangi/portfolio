@@ -2,6 +2,7 @@ import { Fragment } from "react";
 import Image from "next/image";
 import CopyEmail from '@/components/CopyEmail';
 import EasterEggs from '@/components/EasterEggs';
+import Kinetics from "@/components/Kinetics";
 import MobileMenu from "@/components/MobileMenu";
 import Reveal from "@/components/Reveal";
 import RobotBuilder from "@/components/RobotBuilder";
@@ -732,6 +733,7 @@ export default function Home() {
       <SmoothScroll />
       <ScrollDriver />
       <Reveal />
+      <Kinetics />
       <Nav />
       <main id='main'>
         <Hero />

@@ -4,6 +4,7 @@ import { useMemo, useRef } from "react";
 import * as THREE from "three";
 import { useFrame, type ThreeElements } from "@react-three/fiber";
 import { RoundedBox, useTexture } from "@react-three/drei";
+import { rippleShader, useScreenRipple, type RippleUniforms } from "../ripple";
 import { textureFor, useQuality } from "@/lib/quality";
 import { useTheme } from "@/lib/theme";
 import { logoParts } from "../pieces";
@@ -466,35 +467,47 @@ function ScrollingScreen({
   height: number;
   scroll?: () => number;
 }) {
+  const { mesh, uniforms } = useScreenRipple(width / height);
   return (
-    <mesh>
+    <mesh ref={mesh}>
       <planeGeometry args={[width, height]} />
       {given ? (
-        <ScreenMaterial texture={given} aspect={width / height} scroll={scroll} />
+        <ScreenMaterial texture={given} aspect={width / height} scroll={scroll} ripple={uniforms} />
       ) : (
-        <LoadedScreen src={src!} aspect={width / height} scroll={scroll} />
+        <LoadedScreen src={src!} aspect={width / height} scroll={scroll} ripple={uniforms} />
       )}
     </mesh>
   );
 }
 
-function LoadedScreen({ src, aspect, scroll }: { src: string; aspect: number; scroll?: () => number }) {
+function LoadedScreen({ src, aspect, scroll, ripple }: { src: string; aspect: number; scroll?: () => number; ripple: RippleUniforms }) {
   const quality = useQuality();
   const texture = useTexture(textureFor(src, quality), (t) => {
     const tex = t as THREE.Texture;
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
   });
-  return <ScreenMaterial texture={texture} aspect={aspect} scroll={scroll} />;
+  return <ScreenMaterial texture={texture} aspect={aspect} scroll={scroll} ripple={ripple} />;
 }
 
-function ScreenMaterial({ texture, aspect, scroll }: { texture: THREE.Texture; aspect: number; scroll?: () => number }) {
+function ScreenMaterial({
+  texture,
+  aspect,
+  scroll,
+  ripple,
+}: {
+  texture: THREE.Texture;
+  aspect: number;
+  scroll?: () => number;
+  ripple: RippleUniforms;
+}) {
   const material = useRef<THREE.MeshBasicMaterial>(null);
   const map = useMemo(() => {
     const t = texture.clone();
     t.needsUpdate = true;
     return t;
   }, [texture]);
+  const compile = useMemo(() => (shader: Parameters<typeof rippleShader>[0]) => rippleShader(shader, ripple, map), [ripple, map]);
   useFrame(() => {
     const m = material.current?.map;
     const img = m?.image as { width: number; height: number } | undefined;
@@ -511,7 +524,7 @@ function ScreenMaterial({ texture, aspect, scroll }: { texture: THREE.Texture; a
     }
   });
   // Slightly warm and dimmed, like an old screen still running on a scavenged battery.
-  return <meshBasicMaterial ref={material} map={map} color="#f3ead8" toneMapped={false} />;
+  return <meshBasicMaterial ref={material} map={map} color="#f3ead8" toneMapped={false} onBeforeCompile={compile} />;
 }
 
 /** A strip of duct tape: flat, a little crumpled, slightly see-through at the edges. */

@@ -1534,3 +1534,62 @@ html:where([data-skin="wasteland"]) {
 [data-theme="dark"]:where([data-skin="wasteland"]) #top p.intro-late.md\:hidden {
   background: rgb(20 29 31 / 0.88);
 }
+
+/* ---------------------------------------------------------------------------------------------
+   Kinetics (components/Kinetics.tsx): mouse-only spring motion. html.kinetic is only set for a
+   fine pointer without reduced motion.
+   --------------------------------------------------------------------------------------------- */
+
+/* Glass cards catch a light where the cursor is: a faint sheen inside and a specular rim that
+   glows along the edge nearest the cursor, over a fine grain that stops the gradients banding. */
+html.kinetic .clay:not(.fixed) {
+  position: relative;
+}
+
+html.kinetic .clay::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    radial-gradient(420px circle at var(--lx, 50%) var(--ly, 50%), color-mix(in srgb, var(--light, var(--accent)) var(--light-a, 14%), transparent), transparent 70%),
+    url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.05'/%3E%3C/svg%3E");
+  background-size: auto, 160px;
+  /* At rest only the grain shows: the sheen is parked off the card until the cursor arrives. */
+  --lx: 50%;
+  --ly: -200%;
+}
+
+html.kinetic .clay[data-lit]::after {
+  --lx: inherit;
+  --ly: inherit;
+}
+
+/* The rim: a 1.5px ring cut out with a mask, lit by a gradient that sits under the cursor. */
+html.kinetic :where([data-skin="classic"], [data-skin="y2k"]) .clay::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  background: radial-gradient(300px circle at var(--lx, 50%) var(--ly, 50%), var(--accent), color-mix(in srgb, var(--accent) 35%, transparent) 30%, transparent 70%);
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0;
+  transition: opacity 0.5s var(--ease-out);
+}
+
+html.kinetic :where([data-skin="classic"], [data-skin="y2k"]) .clay[data-lit]::before {
+  opacity: 1;
+}
+
+/* Field-journal paper doesn't shine: a warm, low sun across it instead. */
+:where([data-skin="wasteland"]) .clay {
+  --light: rgb(255 196 120);
+  --light-a: 22%;
+}
+
+[data-theme="dark"] .clay {
+  --light-a: 12%;
+}

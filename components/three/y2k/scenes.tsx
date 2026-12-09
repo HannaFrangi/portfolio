@@ -14,6 +14,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useQuality } from "@/lib/quality";
 import { useFlavor, useTheme } from "@/lib/theme";
 import { PerspectiveCamera, useTexture, View } from "@react-three/drei";
+import { SpotBox } from "../ripple";
 import type { Project } from "@/lib/content";
 import {
   FinishMaterial,
@@ -278,7 +279,7 @@ function FeaturedScene({ spot, screen }: { spot: RefObject<HTMLElement | null>; 
   const scroll = () => easeInOut(span(progress.current, 0.18, 0.85));
 
   return (
-    <>
+    <SpotBox.Provider value={spot}>
       {/* The client's logo assembles itself as the tablet swings round, then floats top-left. */}
       <LogoBadge assemble={() => span(progress.current, 0.03, 0.24)} position={[1.3, 0.85, 0.9]} scale={1.05} />
       <LiquidChrome position={[2.3, 0.4, -2.4]} scale={0.8} reach={0.25} />
@@ -295,7 +296,7 @@ function FeaturedScene({ spot, screen }: { spot: RefObject<HTMLElement | null>; 
       <group ref={robot} position={[7.5, -1.85, 1]} rotation-y={-1.2} scale={0.5}>
         <Robot drive={drive} />
       </group>
-    </>
+    </SpotBox.Provider>
   );
 }
 
@@ -375,7 +376,7 @@ function DeviceScene({ project, spot }: { project: Project; spot: RefObject<HTML
 
   const scroll = () => screenScroll.current;
   return (
-    <>
+    <SpotBox.Provider value={spot}>
       <Sphere position={[1.6, 1, -2.6]} scale={0.6} finish="glass" />
       <Sphere position={[-1.9, -0.9, -1.6]} scale={0.22} />
       <Sphere position={[1.9, -1.1, -1]} scale={0.1} finish="plastic" color={palette.lime} />
@@ -415,7 +416,7 @@ function DeviceScene({ project, spot }: { project: Project; spot: RefObject<HTML
           )}
         </Suspense>
       </group>
-    </>
+    </SpotBox.Provider>
   );
 }
 
