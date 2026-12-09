@@ -1536,62 +1536,9 @@ html:where([data-skin="wasteland"]) {
 }
 
 /* ---------------------------------------------------------------------------------------------
-   Kinetics (components/Kinetics.tsx): mouse-only spring motion. Its elements only exist, and
-   html.kinetic is only set, for a fine pointer without reduced motion.
+   Kinetics (components/Kinetics.tsx): mouse-only spring motion. html.kinetic is only set for a
+   fine pointer without reduced motion.
    --------------------------------------------------------------------------------------------- */
-
-/* The ghost collaborator: a cursor in the accent colour, like someone else in a shared file. */
-.ghost-cursor {
-  position: fixed;
-  left: 0;
-  top: 0;
-  z-index: 45;
-  pointer-events: none;
-  transform-origin: 2px 2px;
-  filter: drop-shadow(0 3px 5px rgb(19 24 10 / 0.25));
-  will-change: transform;
-}
-
-.ghost-cursor svg {
-  display: block;
-  margin: -2px 0 0 -2px;
-}
-
-.ghost-cursor path {
-  fill: var(--accent);
-  stroke: #fff;
-  stroke-width: 1.6;
-  stroke-linejoin: round;
-}
-
-/* What it selects: a thin frame with corner handles, as in a design tool. */
-.ghost-select {
-  position: fixed;
-  left: 0;
-  top: 0;
-  z-index: 44;
-  pointer-events: none;
-  border: 1px solid var(--accent);
-  opacity: 0;
-  transition: opacity 0.35s var(--ease-out);
-}
-
-.ghost-select[data-on] {
-  opacity: 0.9;
-}
-
-.ghost-select i {
-  position: absolute;
-  width: 8px;
-  height: 8px;
-  margin: -4.5px 0 0 -4.5px;
-  background: var(--paper, #fff);
-  border: 1px solid var(--accent);
-}
-
-.ghost-select i:nth-child(2) { left: 100%; }
-.ghost-select i:nth-child(3) { top: 100%; }
-.ghost-select i:nth-child(4) { left: 100%; top: 100%; }
 
 /* Glass cards catch a light where the cursor is: a faint sheen inside and a specular rim that
    glows along the edge nearest the cursor, over a fine grain that stops the gradients banding. */
