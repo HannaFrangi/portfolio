@@ -9,6 +9,20 @@ async function scrollThrough(page: Page) {
   }
 }
 
+/**
+ * Blocks WebGL, so the page falls back to flat images. For tests of that fallback, and for tests
+ * that aren't about the 3D: a software GPU can freeze the page for seconds while it compiles a
+ * scene, longer than an ordinary check waits.
+ */
+async function without3D(page: Page) {
+  await page.addInitScript(() => {
+    const real = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+      return type.startsWith("webgl") ? null : Reflect.apply(real, this, [type, ...rest]);
+    } as typeof real;
+  });
+}
+
 test.describe("page", () => {
   test("loads without errors and starts the 3D", async ({ page }) => {
     const errors: string[] = [];
@@ -63,6 +77,7 @@ test.describe("page", () => {
 
   test("Copy email puts the address on the clipboard", async ({ page, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await without3D(page);
     await page.goto("/");
     await page.locator("#closing").scrollIntoViewIfNeeded();
     await page.getByRole("button", { name: "Copy email" }).click();
@@ -97,12 +112,7 @@ test.describe("reduced motion", () => {
 
 test.describe("without WebGL", () => {
   test("the page still works, with flat screens in place of the 3D", async ({ page }) => {
-    await page.addInitScript(() => {
-      const real = HTMLCanvasElement.prototype.getContext;
-      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
-        return type.startsWith("webgl") ? null : Reflect.apply(real, this, [type, ...rest]);
-      } as typeof real;
-    });
+    await without3D(page);
     await page.goto("/");
     await expect(page.locator("html")).toHaveAttribute("data-gl", "none", { timeout: 30_000 });
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -132,6 +142,7 @@ test.describe("layout between phone and desktop", () => {
   ] as const) {
     test(`nothing hides under the nav on a ${name}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
+      await without3D(page);
       await page.goto("/");
       const nav = (await page.locator("header nav").boundingBox())!;
       const navBottom = nav.y + nav.height;
