@@ -95,6 +95,110 @@ test.describe("reduced motion", () => {
   });
 });
 
+test.describe("without WebGL", () => {
+  test("the page still works, with flat screens in place of the 3D", async ({ page }) => {
+    await page.addInitScript(() => {
+      const real = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+        return type.startsWith("webgl") ? null : Reflect.apply(real, this, [type, ...rest]);
+      } as typeof real;
+    });
+    await page.goto("/");
+    await expect(page.locator("html")).toHaveAttribute("data-gl", "none", { timeout: 30_000 });
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.locator(".portrait-fallback").first()).toHaveCSS("opacity", "1");
+
+    const flat = page.locator("#work .flat-screens img").first();
+    await flat.scrollIntoViewIfNeeded();
+    await expect(flat).toBeVisible();
+    await expect.poll(() => flat.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+
+    // A drag game with nothing to drag would be a dead end.
+    await expect(page.locator("#build")).toBeHidden();
+    await expect(page.getByRole("button", { name: "Copy email" })).toBeVisible();
+  });
+});
+
+test.describe("layout between phone and desktop", () => {
+  test.beforeEach(({}, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop", "Sets its own window sizes");
+  });
+
+  for (const [name, width, height] of [
+    ["tablet", 820, 1180],
+    ["landscape tablet", 1024, 768],
+    ["small laptop", 1366, 650],
+    ["very short window", 1280, 520],
+  ] as const) {
+    test(`nothing hides under the nav on a ${name}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.goto("/");
+      const nav = (await page.locator("header nav").boundingBox())!;
+      const navBottom = nav.y + nav.height;
+
+      // The pitch shows once: beside the portrait, or under the title.
+      await expect(page.getByText("I build web and mobile apps").filter({ visible: true })).toHaveCount(1);
+
+      const pinned = await page.evaluate(() => getComputedStyle(document.querySelector("#work > div")!).position === "sticky");
+      expect(pinned).toBe(width >= 1024 && height >= 600);
+      if (!pinned) return;
+
+      // While pinned there's no scrolling to what doesn't fit, so all of it has to.
+      for (const [section, parts] of [
+        ["#work", "#featured-title, #work .clay"],
+        ["#works", "#works article"],
+      ]) {
+        await page.locator(section).evaluate((el) =>
+          window.scrollTo({ top: el.getBoundingClientRect().top + scrollY + (el.clientHeight - innerHeight) / 2, behavior: "instant" }),
+        );
+        for (const part of await page.locator(parts).all()) {
+          await expect.poll(async () => (await part.boundingBox())!.y, `${section} clears the nav`).toBeGreaterThanOrEqual(navBottom);
+          const box = (await part.boundingBox())!;
+          expect(box.y + box.height).toBeLessThanOrEqual(height);
+        }
+      }
+    });
+  }
+});
+
+test.describe("finding your way", () => {
+  test("the nav marks the section you're in", async ({ page }, testInfo) => {
+    await page.goto("/");
+    const phone = testInfo.project.name === "phone";
+    const current = page.locator("header [aria-current]");
+    for (const [id, label] of [["work", "Work"], ["works", "Work"], ["toolkit", "Toolkit"]]) {
+      await page.locator(`#${id}`).evaluate((el) =>
+        window.scrollTo({ top: el.getBoundingClientRect().top + scrollY, behavior: "instant" }),
+      );
+      if (phone) await page.getByRole("button", { name: /menu/i }).click();
+      // It updates with the next frame, which a software GPU can hold up while a scene compiles.
+      await expect(current.filter({ visible: true })).toHaveText(label, { timeout: 30_000 });
+      if (phone) await page.keyboard.press("Escape");
+    }
+  });
+
+  test("a wrong address gets a 404 with a way back", async ({ page }) => {
+    const res = await page.goto("/no-such-page");
+    expect(res?.status()).toBe(404);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lost in orbit");
+    await page.getByRole("link", { name: "Go to the homepage" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("Hi, I'm Hanna");
+  });
+
+  test("project captures wait until you scroll towards them", async ({ page }) => {
+    const captures: string[] = [];
+    page.on("request", (r) => {
+      if (/textures\/(thebooker|sms-cleaning|homeroots)/.test(r.url())) captures.push(r.url());
+    });
+    await page.goto("/");
+    await expect(page.locator("html")).toHaveAttribute("data-portrait", "3d", { timeout: 30_000 });
+    await page.waitForTimeout(500);
+    expect(captures).toEqual([]);
+    await page.locator("#works").scrollIntoViewIfNeeded();
+    await expect.poll(() => captures.length).toBeGreaterThan(0);
+  });
+});
+
 test.describe("after midnight", () => {
   test("shows the late-night badge, and it can be dismissed", async ({ page }) => {
     await page.clock.setFixedTime(new Date(2026, 9, 7, 1, 30));

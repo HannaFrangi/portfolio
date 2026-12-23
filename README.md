@@ -10,7 +10,7 @@ A light, retro-futurist "space-age studio": sage and cream, soft 3D clay shapes,
 
 - **Hero:** a cut-out portrait among 3D planets, with availability and a link to the work.
 - **Featured project (RoboStars):** a pinned section where a tablet scrolls the real site as you scroll.
-- **Selected works:** a sideways rail of client projects. Each device screen shows a full-page capture of the live site and scrolls from top to bottom while its card is on screen.
+- **Selected works:** a sideways rail of client projects (a grid on tablets, a stack on phones). Each device screen shows a full-page capture of the live site and scrolls from top to bottom while its card is on screen.
 - **About, Toolkit, and a "Currently" card.**
 - **Build a RoboStars bot:** drag the logo pieces back together (or press "Build it for me").
 - **Night shift:** a dark theme that re-lights the same studio instead of inverting it. It follows the system setting until you pick one.
@@ -27,16 +27,18 @@ A light, retro-futurist "space-age studio": sage and cream, soft 3D clay shapes,
 ## How it's built
 
 - **One WebGL canvas for the whole page.** `components/three/Stage.tsx` mounts a single fixed, transparent canvas; every 3D spot on the page is a drei `View` that paints into it, so the site only ever uses one GL context.
-- **Scroll drives everything.** `components/ScrollDriver.tsx` writes each section's progress into a CSS variable and slides the Works rail sideways while its section is pinned.
+- **Scroll drives everything.** `components/ScrollDriver.tsx` writes each section's progress into a CSS variable and slides the Works rail sideways while its section is pinned. Sections only pin when a whole frame fits: at least 1024×600, without reduced motion. That rule lives in two places that must match, `lib/pin.ts` and the `pin:` variant in `globals.css`.
 - **Adaptive quality.** The canvas lowers its resolution when frames drop and switches to smaller screen textures on slow devices (`lib/quality.ts`).
 - **Accessible by default.** Reduced motion turns off smooth scrolling, pinning and 3D movement and shows every section in its finished state. There's a skip link, a theme-aware focus ring, screen-reader text for the animated name, and a keyboard route through the build-a-bot game.
-- **Works without WebGL.** The hero falls back to a static portrait.
+- **3D never blocks the page.** three.js and the scenes load after the text, and each project's captures download only when its section is a screen away.
+- **Works without WebGL.** If the 3D can't start, `components/StageMount.tsx` marks the page `data-gl="none"`: the portrait and the project screens fall back to flat images, and the build-a-bot game is hidden.
 
 ## Project layout
 
 ```
 app/
   page.tsx          the whole page, section by section, plus the JSON-LD
+  not-found.tsx     the 404 page
   layout.tsx        fonts, metadata, theme boot script
   globals.css       design tokens (light + Night shift) and component styles
   llms.txt/         plain-text summary for AI assistants
@@ -75,7 +77,7 @@ npx playwright install chromium   # once
 npm run test:e2e                  # or PW_CHANNEL=chrome npm run test:e2e to use your installed Chrome
 ```
 
-They check that the page loads without errors and starts the 3D, never scrolls sideways, and that Night shift, build-a-bot, Copy email, the midnight badge, reduced motion, the SEO endpoints, the JSON-LD and the security headers all work.
+They check that the page loads without errors and starts the 3D, survives without WebGL, never scrolls sideways, fits tablets and small laptops, and that the current-section marker, the 404 page, Night shift, build-a-bot, Copy email, the midnight badge, reduced motion, the SEO endpoints, the JSON-LD and the security headers all work.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs lint, typecheck, build and these tests on every pull request and on every push to `production`.
 

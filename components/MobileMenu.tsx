@@ -2,10 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Arrow } from "./icons";
+import { useCurrentSection } from "./NavLinks";
 
 /** Phones only: the section links and GitHub, behind one thumb-sized button. */
 export default function MobileMenu({ links, github }: { links: readonly (readonly [string, string])[]; github: string }) {
   const [open, setOpen] = useState(false);
+  const current = useCurrentSection(links);
   const panel = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
 
@@ -56,7 +58,12 @@ export default function MobileMenu({ links, github }: { links: readonly (readonl
         <ul>
           {links.map(([label, href]) => (
             <li key={href}>
-              <a href={href} onClick={() => setOpen(false)} className="block rounded-2xl px-4 py-3.5 text-lg font-medium hover:bg-sand/30">
+              <a
+                href={href}
+                aria-current={href === current ? "location" : undefined}
+                onClick={() => setOpen(false)}
+                className="block rounded-2xl px-4 py-3.5 text-lg font-medium hover:bg-sand/30 aria-[current]:bg-sand/25"
+              >
                 {label}
               </a>
             </li>

@@ -55,6 +55,7 @@ export default function Stage() {
 
   return (
     <Canvas
+      aria-hidden
       className="!fixed !inset-0 !h-[100lvh] !w-full z-30 !pointer-events-none"
       eventSource={document.body}
       eventPrefix="client"

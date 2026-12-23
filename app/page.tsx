@@ -4,6 +4,7 @@ import CopyEmail from '@/components/CopyEmail';
 import EasterEggs from '@/components/EasterEggs';
 import Kinetics from "@/components/Kinetics";
 import MobileMenu from "@/components/MobileMenu";
+import NavLinks from "@/components/NavLinks";
 import Reveal from "@/components/Reveal";
 import RobotBuilder from "@/components/RobotBuilder";
 import ScrollDriver from "@/components/ScrollDriver";
@@ -25,6 +26,7 @@ import {
   steam,
   toolkit,
   works,
+  type Project,
 } from "@/lib/content";
 import { siteUrl } from "@/lib/site";
 import aboutPaper from "./media/about-paper.jpg";
@@ -37,7 +39,7 @@ import heroSkyDark from "./media/hero-sky-dark.jpg";
 import heroSkyLight from "./media/hero-sky-light.jpg";
 import wastelandSkyDark from "./media/wasteland-sky-dark.jpg";
 import wastelandSkyLight from "./media/wasteland-sky-light.jpg";
-import portrait from "../public/textures/portrait.png";
+import portrait from "../public/textures/portrait.webp";
 
 /** One sentence the whole page should leave behind. */
 const pitch = "I build web and mobile apps, and the admin dashboards behind them. I also teach kids to build robots.";
@@ -140,15 +142,7 @@ function Nav() {
         <a href="#top" className="font-serif text-xl italic leading-none">
           {person.name}
         </a>
-        <ul className="hidden items-center gap-7 text-sm text-ink-soft md:flex">
-          {navLinks.map(([label, href]) => (
-            <li key={href}>
-              <a href={href} className="transition-colors hover:text-ink">
-                {label}
-              </a>
-            </li>
-          ))}
-        </ul>
+        <NavLinks links={navLinks} />
         <div className="flex items-center gap-2">
           <ThemeToggle />
           <a href={person.cv} download className="pill pill-soft !py-1.5 max-md:hidden">
@@ -222,7 +216,7 @@ function Hero() {
         aria-hidden
         className='absolute inset-x-0 bottom-0 -z-10 h-1/3 bg-gradient-to-b from-transparent to-mist'
       />
-      <div className='absolute inset-x-0 top-[12vh] px-4 text-center max-md:top-[13vh]'>
+      <div className='absolute inset-x-0 top-[max(12vh,5.75rem)] px-4 text-center max-md:top-[13vh]'>
         <h1 id='hero-title'>
           <Kinetic
             text={`Hi, I'm ${person.first}`}
@@ -234,8 +228,8 @@ function Hero() {
             React &amp; React Native Developer
           </span>
         </h1>
-        {/* Phones: the portrait fills the lower screen, so the pitch sits under the title. */}
-        <p className='intro-late mx-auto mt-4 max-w-xs text-[0.95rem] leading-6 text-ink-soft md:hidden'>
+        {/* Until there's room for the card beside the portrait, the pitch sits under the title. */}
+        <p className='pitch-inline intro-late mx-auto mt-4 max-w-xs text-[0.95rem] leading-6 text-ink-soft md:max-w-md md:text-base md:leading-7 stage:hidden'>
           {pitch}
           <span className='mt-1 block text-sm font-medium text-olive'>
             2+ years shipping production apps.
@@ -274,7 +268,7 @@ function Hero() {
 
       <HeroSpot className='absolute inset-0' />
 
-      <div className='intro-late absolute bottom-10 right-6 hidden max-w-[21rem] text-right md:block lg:right-12'>
+      <div className='intro-late absolute bottom-10 right-12 hidden max-w-[21rem] text-right stage:block'>
         <p className='pill-soft rounded-2xl px-5 py-4 text-[1rem] leading-7 text-ink'>
           {pitch}
           <span className='mt-1 block text-sm font-medium text-olive'>
@@ -305,6 +299,32 @@ function Clients() {
   );
 }
 
+/**
+ * The same site captures, flat, for visitors without WebGL (html[data-gl="none"], set by
+ * StageMount). Hidden otherwise, and lazy, so nobody else downloads them.
+ */
+function FlatScreens({ project }: { project: Project }) {
+  const [main, phone] = project.backScreen ? [project.backScreen, project.screen] : [project.screen];
+  return (
+    <div aria-hidden className="flat-screens absolute inset-0 items-center justify-center p-6">
+      {main.startsWith("/") ? (
+        <div className="relative w-[min(100%,28rem,(100cqh-3.5rem)*1.5)]">
+          <div className="relative aspect-[3/2] overflow-hidden rounded-xl border-[6px] border-[#20241a]">
+            <Image src={main} alt="" fill sizes="28rem" className="object-cover object-top" />
+          </div>
+          {phone && (
+            <div className="absolute -bottom-4 right-3 aspect-[1/2] w-[22%] overflow-hidden rounded-xl border-4 border-[#20241a]">
+              <Image src={phone} alt="" fill sizes="7rem" className="object-cover object-top" />
+            </div>
+          )}
+        </div>
+      ) : (
+        <p className="font-serif text-5xl italic text-olive">{project.name}</p>
+      )}
+    </div>
+  );
+}
+
 /** The peak. Pinned on desktop: the text lights point by point while the 3D plays out. */
 function Featured() {
   const beats = [0.3, 0.5, 0.7];
@@ -314,69 +334,75 @@ function Featured() {
       data-section
       data-progress="pin"
       aria-labelledby="featured-title"
-      className="relative scroll-mt-24 px-4 md:h-[230vh] md:scroll-mt-0"
+      className="relative scroll-mt-24 px-4 pin:h-[230vh] pin:scroll-mt-0"
     >
-      <div className="relative mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)] items-center gap-8 pb-4 pt-16 md:sticky md:top-0 md:h-screen md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:py-0">
-        <div className="relative z-10">
-          <h2
-            {...reveal(0)}
-            id="featured-title"
-            className="font-display text-[clamp(2.3rem,10.5vw,6rem)] font-extrabold leading-[0.95] tracking-[-0.035em]"
-          >
-            {featured.name}
-          </h2>
-          <div {...reveal(1)} className="clay mt-6 p-7 lg:p-8">
-            <p className="font-serif text-2xl italic text-olive">{featured.kind}</p>
-            <p className="mt-1 text-sm text-ink-soft">{featured.role}</p>
-            <p className="mt-3 leading-7 text-ink-soft">{featured.summary}</p>
-            <ul className="mt-5 space-y-2.5 text-[0.95rem] leading-6">
-              {featured.points.map((p, i) => (
-                <li key={p} className="beat flex gap-3" style={{ ["--s" as string]: beats[i] }}>
-                  <span aria-hidden className="mt-2 size-1.5 shrink-0 rounded-full bg-accent" />
-                  {p}
-                </li>
-              ))}
-            </ul>
-            <div className="mt-6 flex flex-wrap gap-2">
-              {featured.stack.map((s) => (
-                <span key={s} className="chip">
-                  {s}
-                </span>
-              ))}
-            </div>
-            {featured.href && (
-              <a href={featured.href} target="_blank" rel="noopener noreferrer" className="link mt-7 text-base">
-                {featured.hrefLabel} <Arrow />
-              </a>
-            )}
-          </div>
-        </div>
+      {/* Side by side, the title and card sit in the middle two rows, centred against the 3D.
+          Stacked, the 3D comes straight after the title: the work before the words about it.
+          Pinned frames keep clear of the fixed nav (pt-20). */}
+      <div className="relative mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)] gap-x-8 pb-4 pt-16 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:grid-rows-[1fr_auto_auto_1fr] lg:py-20 pin:sticky pin:top-0 pin:h-screen pin:pb-4 pin:pt-20">
+        <h2
+          {...reveal(0)}
+          id="featured-title"
+          className="font-display text-[clamp(2.3rem,10.5vw,6rem)] font-extrabold leading-[0.95] tracking-[-0.035em] lg:row-start-2 short:text-[11vh]"
+        >
+          {featured.name}
+        </h2>
         {/* The 3D bleeds past its column (left into the gutter, right to the viewport edge, and
             down past the box) so nothing is sliced mid-page; the scene re-frames itself to compensate. */}
-        <div className="relative h-[420px] md:h-[78vh]">
+        <div className="relative h-[400px] md:h-[520px] lg:col-start-2 lg:row-span-4 lg:row-start-1 lg:h-[560px] lg:self-center pin:h-[min(78vh,44rem)]">
           <FeaturedSpot
-            className="absolute -bottom-16 -left-4 -right-4 top-0 md:-bottom-[11vh] md:-left-[10vw] md:right-[calc(-1*max(1rem,50vw-36rem))]"
+            className="absolute -bottom-4 -left-4 -right-4 top-0 lg:-bottom-[11vh] lg:-left-[10vw] lg:right-[calc(-1*max(1rem,50vw-36rem))]"
             screen={featured.screen}
           />
+          <FlatScreens project={featured} />
         </div>
-        <div aria-hidden className="pin-progress hidden md:block" />
+        <div {...reveal(1)} className="clay mt-6 p-7 lg:col-start-1 lg:row-start-3 lg:p-8 short:mt-4 short:p-6">
+          <p className="font-serif text-2xl italic text-olive">{featured.kind}</p>
+          <p className="mt-1 text-sm text-ink-soft">{featured.role}</p>
+          <p className="mt-3 leading-7 text-ink-soft short:leading-6">{featured.summary}</p>
+          <ul className="mt-5 space-y-2.5 text-[0.95rem] leading-6 short:mt-3 short:space-y-1.5 short:leading-[1.35rem]">
+            {featured.points.map((p, i) => (
+              <li key={p} className="beat flex gap-3" style={{ ["--s" as string]: beats[i] }}>
+                <span aria-hidden className="mt-2 size-1.5 shrink-0 rounded-full bg-accent" />
+                {p}
+              </li>
+            ))}
+          </ul>
+          <div className="mt-6 flex flex-wrap gap-2 short:mt-4">
+            {featured.stack.map((s) => (
+              <span key={s} className="chip">
+                {s}
+              </span>
+            ))}
+          </div>
+          {featured.href && (
+            <a href={featured.href} target="_blank" rel="noopener noreferrer" className="link mt-7 text-base short:mt-4">
+              {featured.hrefLabel} <Arrow />
+            </a>
+          )}
+        </div>
+        <div aria-hidden className="pin-progress hidden pin:block" />
       </div>
     </section>
   );
 }
 
-/** Pinned on desktop: the cards ride a sideways rail. Phones get a normal vertical stack. */
+/** Pinned on desktop: the cards ride a sideways rail. Tablets get a grid, phones a stack. */
 function Works() {
   return (
-    <section id="works" data-section data-progress="pin" aria-labelledby="works-title" className="relative md:h-[220vh]">
-      <div className="relative pb-20 pt-10 md:sticky md:top-0 md:flex md:h-screen md:flex-col md:justify-center md:overflow-hidden md:py-0">
-        <div data-rail className="flex flex-col gap-6 px-4 will-change-transform md:flex-row md:items-stretch md:px-[6vw]">
-          <div {...reveal(0)} className="flex shrink-0 flex-col justify-center md:w-[26vw] md:pr-4">
+    <section id="works" data-section data-progress="pin" aria-labelledby="works-title" className="relative pin:h-[220vh]">
+      <div className="relative pb-20 pt-10 pin:sticky pin:top-0 pin:flex pin:h-screen pin:flex-col pin:justify-center pin:overflow-hidden pin:pb-11 pin:pt-20">
+        <div
+          data-rail
+          className="mx-auto grid max-w-[74rem] grid-cols-[minmax(0,1fr)] gap-6 px-4 md:grid-cols-2 pin:mx-0 pin:flex pin:max-w-none pin:items-stretch pin:px-[6vw] pin:will-change-transform"
+        >
+          <div {...reveal(0)} className="flex shrink-0 flex-col justify-center md:col-span-2 md:mb-4 pin:mb-0 pin:w-[26vw] pin:pr-4">
             <h2 id="works-title" className="font-display text-[clamp(2.4rem,4.6vw,4.2rem)] font-bold leading-[0.98] tracking-[-0.03em]">
               Selected works
             </h2>
-            <p className="mt-4 max-w-sm leading-7 text-ink-soft">
-              Client sites and a SaaS product. Every screen here is the real site, scrolling as you scroll.
+            <p className="mt-4 max-w-sm text-pretty leading-7 text-ink-soft">
+              Client sites and a SaaS product. The sites on screen are the real ones, scrolling as you scroll. Reevu is
+              private, so its dashboard is drawn.
             </p>
           </div>
           {works.map((w, i) => {
@@ -390,15 +416,16 @@ function Works() {
                 aria-labelledby={`work-${w.id}`}
                 className={`clay clay-lift flex shrink-0 flex-col overflow-hidden p-3 ${
                   feature
-                    ? 'md:w-[min(760px,54vw)] md:flex-row'
-                    : 'md:w-[min(540px,40vw)]'
+                    ? 'md:col-span-2 md:flex-row pin:w-[min(52rem,72vw)] short:w-[min(58rem,84vw)]'
+                    : 'pin:w-[min(540px,40vw)]'
                 }`}>
-                <DeviceSpot
+                <div
                   className={`relative h-62.5 shrink-0 rounded-[20px] bg-linear-to-b from-mist/70 to-cream/40 ${
-                    feature ? 'md:h-auto md:w-[52%]' : 'md:h-[38vh]'
-                  }`}
-                  project={w}
-                />
+                    feature ? 'md:h-auto md:min-h-80 md:w-[48%] short:w-[42%]' : 'md:h-72 pin:h-[38vh]'
+                  }`}>
+                  <DeviceSpot className='absolute inset-0' project={w} />
+                  <FlatScreens project={w} />
+                </div>
                 <div className='flex flex-1 flex-col px-3 pb-3 pt-5 md:px-5'>
                   <h3
                     id={`work-${w.id}`}
@@ -467,9 +494,9 @@ function Works() {
             );
           })}
           {/* trailing room so the last card can travel fully into view */}
-          <div aria-hidden className="hidden shrink-0 md:block md:w-[2vw]" />
+          <div aria-hidden className="hidden shrink-0 pin:block pin:w-[2vw]" />
         </div>
-        <div aria-hidden className="pin-progress hidden md:block" />
+        <div aria-hidden className="pin-progress hidden pin:block" />
       </div>
     </section>
   );
@@ -678,7 +705,7 @@ function Closing() {
   return (
     <section id="closing" data-section aria-labelledby="closing-title" className="px-4 pb-10 pt-10">
       <div className="mx-auto max-w-4xl text-center">
-        <ClosingSpot className="relative left-1/2 h-[340px] w-screen -translate-x-1/2" />
+        <ClosingSpot className="closing-scene relative left-1/2 h-[340px] w-screen -translate-x-1/2" />
         <h2
           {...reveal(0)}
           id="closing-title"

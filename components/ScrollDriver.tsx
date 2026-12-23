@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { pinsActive } from "@/lib/pin";
 import { smooth } from "@/lib/smooth";
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -23,7 +24,7 @@ export default function ScrollDriver() {
     const update = () => {
       frame = 0;
       const vh = window.innerHeight;
-      const pinned = window.innerWidth >= 768;
+      const pinned = pinsActive();
       document.querySelectorAll<HTMLElement>("[data-progress]").forEach((el) => {
         const r = el.getBoundingClientRect();
         const mode = el.dataset.progress;
@@ -76,7 +77,7 @@ export default function ScrollDriver() {
       const target = e.target as HTMLElement | null;
       const rail = target?.closest<HTMLElement>("[data-rail]");
       const section = rail?.closest<HTMLElement>("[data-progress]");
-      if (!rail || !section || window.innerWidth < 768 || reduced) return;
+      if (!rail || !section || !pinsActive() || reduced) return;
       // Focus can scroll the overflow-hidden frame itself; the rail's transform does that job.
       if (rail.parentElement) rail.parentElement.scrollLeft = 0;
       const card = [...rail.children].find((c) => c.contains(target)) as HTMLElement | undefined;

@@ -47,5 +47,5 @@ export function useQuality(): Quality {
 
 /** Half-size screen captures for the low tier: a quarter of the GPU memory. */
 export function textureFor(src: string, quality: Quality) {
-  return quality === "low" ? src.replace(/\.jpg$/, "-sm.jpg") : src;
+  return quality === "low" ? src.replace(/\.webp$/, "-sm.webp") : src;
 }

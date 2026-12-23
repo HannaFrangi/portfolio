@@ -51,7 +51,7 @@ export const featured: Project = {
   href: "https://robostarslb.com/",
   hrefLabel: "robostarslb.com",
   device: "tablet",
-  screen: "/textures/robostars-site.jpg",
+  screen: "/textures/robostars-site.webp",
 };
 
 export const works: Project[] = [
@@ -75,8 +75,8 @@ export const works: Project[] = [
       { label: "Google Play", href: "https://play.google.com/store/apps/details?id=com.thebooker&hl=en" },
     ],
     device: "phones",
-    screen: "/textures/thebooker-phone.jpg",
-    backScreen: "/textures/thebooker-site.jpg",
+    screen: "/textures/thebooker-phone.webp",
+    backScreen: "/textures/thebooker-site.webp",
   },
   {
     id: "sms",
@@ -89,8 +89,8 @@ export const works: Project[] = [
     href: "https://smscleaninglb.com/",
     hrefLabel: "smscleaninglb.com",
     device: "phones",
-    screen: "/textures/sms-cleaning-phone.jpg",
-    backScreen: "/textures/sms-cleaning-site.jpg",
+    screen: "/textures/sms-cleaning-phone.webp",
+    backScreen: "/textures/sms-cleaning-site.webp",
   },
   {
     id: "homeroots",
@@ -100,10 +100,10 @@ export const works: Project[] = [
     points: [],
     role: "Solo project",
     stack: ["Next.js", "Image optimization"],
-    href: "http://homerootsinteriors.co/",
+    href: "https://homerootsinteriors.co/",
     hrefLabel: "homerootsinteriors.co",
     device: "laptop",
-    screen: "/textures/homeroots-site.jpg",
+    screen: "/textures/homeroots-site.webp",
   },
   {
     id: "reevu",
