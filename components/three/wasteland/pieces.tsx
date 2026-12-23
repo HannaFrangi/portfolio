@@ -123,7 +123,7 @@ export function rockGeometry(seed: number, moss = 0.5, detail = 1) {
     v.multiply(stretch);
     p.setXYZ(i, v.x, v.y, v.z);
   }
-  const g = base.toNonIndexed();
+  const g = base.index ? base.toNonIndexed() : base;
   g.computeVertexNormals();
   // Colour per face: moss where the face looks up (and a little on the sides), stone below.
   const pos = g.attributes.position;

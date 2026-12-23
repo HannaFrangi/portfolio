@@ -14,6 +14,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useTheme } from "@/lib/theme";
 import { PerspectiveCamera, useTexture, View } from "@react-three/drei";
 import { SpotBox } from "./ripple";
+import { frameFeatured, PORTRAIT, PORTRAIT_RING, portraitRest, scatterSpots, useNearby } from "./shared";
 import type { Project } from "@/lib/content";
 import {
   Studio,
@@ -80,7 +81,7 @@ const tightenMatte = (shader: { fragmentShader: string }) => {
 const HEAD_TOP = 0.33;
 
 function Portrait() {
-  const texture = useTexture("/textures/portrait.png", (t) => {
+  const texture = useTexture(PORTRAIT, (t) => {
     (t as THREE.Texture).colorSpace = THREE.SRGBColorSpace;
   });
   // The static portrait in the page shows until this 3D one exists, then steps aside.
@@ -161,9 +162,9 @@ function HeroScene() {
       [mid.current, 0.05, 0, 0],
       [front.current, 0.3, 2.2, 0.8],
     ];
-    // On phones the portrait sits lower so the photo's bottom edge falls below the fold,
-    // and lower still if the head would otherwise cover the button.
-    let portraitY = size.width / size.height < 0.8 ? -0.75 : 0;
+    // As high as it can sit with the photo's bottom edge still below the fold, and lower if
+    // the head would otherwise cover the button.
+    let portraitY = portraitRest(rootScale);
     if (headCeiling.current !== null) portraitY = Math.min(portraitY, headCeiling.current / rootScale - HEAD_TOP);
     for (const [g, depth, lift, spread] of layers) {
       if (!g) continue;
@@ -205,14 +206,14 @@ function HeroScene() {
         <Suspense fallback={null}>
           <Portrait />
         </Suspense>
-        <Orbit radius={1.9} position={[0, -0.3, 0]} tilt={[1.3, 0.06, 0.3]} speed={0.35} delay={0.9} />
+        <Orbit {...PORTRAIT_RING} speed={0.35} delay={0.9} />
       </group>
       <group ref={pod} scale={0.32}>
         <Pod />
       </group>
       <group ref={front}>
-        {/* covers the photo's own crop on the right arm */}
-        <Planet seed={3} position={[1.65, -2.6, 1.2]} scale={0.56} color={palette.sand} stripe={palette.cream} tilt={0.2} delay={0.55} />
+        {/* near plane, bottom left: weighs against the pitch card on the right */}
+        <Planet seed={3} position={[-2.05, -2.02, 1.2]} scale={0.4} color={palette.sand} stripe={palette.cream} tilt={0.2} delay={0.55} />
       </group>
     </group>
   );
@@ -233,35 +234,18 @@ function FeaturedScene({ spot, screen }: { spot: RefObject<HTMLElement | null>; 
   const orbit = useRef<THREE.Group>(null);
   const drive = useRef<RobotDrive>({ walking: 0, waving: 0 });
   const progress = useRef(0);
+  const near = useNearby(spot);
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 1 / 30);
     const section = spot.current?.closest("[data-progress]") ?? null;
-    const target = motion.reduced ? 0.6 : sectionProgress(section);
+    const target = motion.reduced ? 0.6 : sectionProgress(section, spot.current);
     // Smooth the timeline itself so wheel steps glide.
     progress.current = damp(progress.current, target, dt, 7);
     const p = progress.current;
     const t = motion.reduced ? 0 : state.clock.elapsedTime;
 
-    // The view bleeds past its grid column (right and down) so props are never sliced
-    // mid-page. Re-frame so the composition keeps the scale and centre it has on the column:
-    // widen the vertical FOV for the extra height, and shift the camera by half each bleed.
-    const el = spot.current;
-    const col = el?.parentElement;
-    const cam = state.camera as THREE.PerspectiveCamera;
-    if (el && col && cam.isPerspectiveCamera) {
-      const a = el.getBoundingClientRect();
-      const b = col.getBoundingClientRect();
-      const half = Math.tan(THREE.MathUtils.degToRad(15)); // base fov 30 over the column height
-      const fov = THREE.MathUtils.radToDeg(2 * Math.atan((half * a.height) / Math.max(1, b.height)));
-      if (Math.abs(cam.fov - fov) > 0.01) {
-        cam.fov = fov;
-        cam.updateProjectionMatrix();
-      }
-      const worldPerPx = (2 * 8 * half) / Math.max(1, b.height);
-      cam.position.x = ((a.right - b.right - (b.left - a.left)) / 2) * worldPerPx;
-      cam.position.y = -((a.bottom - b.bottom - (b.top - a.top)) / 2) * worldPerPx;
-    }
+    frameFeatured(state.camera as THREE.PerspectiveCamera, spot.current);
 
     const turn = easeOut(span(p, 0, 0.18));
     const settle = easeInOut(span(p, 0.85, 1));
@@ -269,7 +253,7 @@ function FeaturedScene({ spot, screen }: { spot: RefObject<HTMLElement | null>; 
     if (g) {
       g.rotation.y = lerp(-1.45, -0.32, turn) + settle * 0.2 + pointer.sx * 0.12;
       g.rotation.x = -0.08 - pointer.sy * 0.06;
-      g.position.set(lerp(-0.7, -0.45, turn), lerp(-1.3, 0.35, turn) + Math.sin(t * 0.9) * 0.05, settle * 0.6);
+      g.position.set(lerp(-0.7, -0.45, turn), lerp(-1.3, 0.28, turn) - settle * 0.16 + Math.sin(t * 0.9) * 0.05, settle * 0.6);
       g.scale.setScalar(lerp(0.7, 0.86, turn));
     }
 
@@ -294,11 +278,11 @@ function FeaturedScene({ spot, screen }: { spot: RefObject<HTMLElement | null>; 
       <Blob seed={8} position={[-1.7, -1.5, 0.4]} scale={0.42} color={palette.moss} />
       <group ref={tablet}>
         <Suspense fallback={null}>
-          <Tablet src={screen} scroll={scroll} />
+          {near && <Tablet src={screen} scroll={scroll} />}
         </Suspense>
       </group>
       <group ref={orbit}>
-        <Orbit radius={2.35} position={[-0.3, 0.25, 0]} tilt={[1.35, 0, -0.25]} speed={0.2} phase={2} />
+        <Orbit radius={2.02} position={[0, 0.25, 0]} tilt={[1.35, 0, -0.25]} speed={0.2} phase={2} />
       </group>
       <group ref={robot} position={[7.5, -1.85, 1]} rotation-y={-1.2} scale={0.56}>
         <Robot drive={drive} />
@@ -348,12 +332,13 @@ function cardTimeline(card: Element | null, box: Element | null) {
 }
 
 /** Rough width x height of each device arrangement at scale 1, for framing. */
-const FOOTPRINT = { tablet: [2.9, 2.0], phones: [3.05, 2.1], phonesTall: [2.5, 2.85], laptop: [3.4, 3.0] } as const;
+const FOOTPRINT = { tablet: [2.9, 2.0], phones: [3.05, 2.1], phonesTall: [2.5, 2.85], laptop: [4.15, 3.35] } as const;
 
 function DeviceScene({ project, spot }: { project: Project; spot: RefObject<HTMLElement | null> }) {
   const rig = useRef<THREE.Group>(null);
   const screenScroll = useRef(0);
   const reevu = useReevuScreen();
+  const near = useNearby(spot);
   const size = useThree((s) => s.size);
   // Tall panes (the split feature cards) stack the phone in front of the tablet instead of beside it.
   const tall = size.width / size.height < 0.9;
@@ -388,7 +373,7 @@ function DeviceScene({ project, spot }: { project: Project; spot: RefObject<HTML
       <Sphere position={[-1.9, -0.9, -1.6]} scale={0.26} color={palette.sand} />
       <group ref={rig}>
         <Suspense fallback={null}>
-          {project.device === "phones" && (
+          {near && project.device === "phones" && (
             <>
               {project.backScreen && (
                 <Tablet
@@ -408,10 +393,10 @@ function DeviceScene({ project, spot }: { project: Project; spot: RefObject<HTML
               />
             </>
           )}
-          {project.device === "laptop" && (
-            <Laptop src={project.screen} scroll={scroll} position={[0, -1.0, -0.6]} rotation={[0.32, -0.45, 0]} scale={0.95} />
+          {near && project.device === "laptop" && (
+            <Laptop src={project.screen} scroll={scroll} position={[-0.12, -0.8, -0.6]} rotation={[0.32, -0.45, 0]} scale={0.95} />
           )}
-          {project.device === "tablet" && (
+          {near && project.device === "tablet" && (
             <Tablet
               src={project.screen === "reevu" ? undefined : project.screen}
               texture={project.screen === "reevu" ? reevu : undefined}
@@ -675,16 +660,10 @@ function BuilderScene({
     // Half the visible area in board units (camera at 5, fov 30).
     const halfY = (5 * Math.tan(THREE.MathUtils.degToRad(15))) / BOARD;
     const halfX = (halfY * size.width) / size.height;
-    // antenna, head, left arm, right arm, star, point: alternate sides, spread top to bottom.
-    const rows = [0.12, 0.3, -0.02, 0.05, -0.3, -0.28];
+    const spots = scatterSpots(extents.map((e) => e.radius), halfX, halfY);
     parts.forEach((_, i) => {
-      const side = i % 2 === 0 ? -1 : 1;
-      const { centre, radius } = extents[i];
-      const room = Math.max(0, halfX - radius * 0.85 - 0.45);
-      // Narrow boxes (phones): stay inside the box even if that means overlapping the outline.
-      const x = Math.min(0.45 + Math.random() * room, halfX - radius * 1.15);
-      const target = new THREE.Vector3(side * x, rows[i] + (Math.random() - 0.5) * 0.08, 0);
-      target.y = THREE.MathUtils.clamp(target.y, -halfY + radius * 0.8, halfY - radius * 0.8);
+      const { centre } = extents[i];
+      const target = new THREE.Vector3(spots[i].x, spots[i].y, 0);
       g.rot[i] = (Math.random() - 0.5) * 1.2;
       // pos = target - (centre turned by the piece's rotation)
       g.pos[i].copy(target).sub(centre.clone().applyAxisAngle(new THREE.Vector3(0, 0, 1), g.rot[i]));

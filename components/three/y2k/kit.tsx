@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { useThree } from "@react-three/fiber";
 import { useQuality } from "@/lib/quality";
 import { type Flavor, useFlavor, useTheme } from "@/lib/theme";
+import { pinsActive } from "@/lib/pin";
 import { motion, pointer } from "../kit";
 
 /** Green frutiger palette, shared with globals.css: liquid chrome, mint and aqua glass, one lime spark. */
@@ -58,8 +59,7 @@ export const easeInOut = (v: number) => (v < 0.5 ? 4 * v * v * v : 1 - (-2 * v +
 /** Overshoots then settles: the "pop" for blobs arriving. */
 export const easeOutBack = (v: number) => 1 + 2.70158 * (v - 1) ** 3 + 1.70158 * (v - 1) ** 2;
 
-/** Pinned sections pin from the md breakpoint up; phones scroll them normally. */
-export const pinsActive = () => typeof window !== "undefined" && window.innerWidth >= 768;
+export { pinsActive };
 
 /** 0 when the element's top enters the bottom of the viewport, 1 when its bottom leaves the top. */
 export function scrollProgress(el: Element | null) {
@@ -77,9 +77,9 @@ export function pinProgress(el: Element | null) {
   return span <= 0 ? scrollProgress(el) : clamp01(-r.top / span);
 }
 
-/** A section's own timeline: pinned progress on desktop, pass-through progress on phones. */
-export function sectionProgress(el: Element | null) {
-  return pinsActive() ? pinProgress(el) : scrollProgress(el);
+/** A section's own timeline: pinned progress on desktop. Stacked, it follows the 3D box itself. */
+export function sectionProgress(el: Element | null, box: Element | null = el) {
+  return pinsActive() ? pinProgress(el) : scrollProgress(box);
 }
 
 // Seeded so every visitor sees the same shapes.
@@ -156,7 +156,8 @@ export function bubbleMaterial(low: boolean, tint = '#ffffff') {
       : {
           iridescence: 1,
           iridescenceIOR: 1.33,
-          iridescenceThicknessRange: [180, 820] as [number, number],
+          iridescenceThicknessMinimum: 180,
+          iridescenceThicknessMaximum: 820,
           clearcoat: 1,
           clearcoatRoughness: 0.02,
         }),

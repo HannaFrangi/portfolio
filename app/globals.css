@@ -28,6 +28,16 @@
   --font-display: var(--skin-display), var(--font-geist-sans), system-ui, sans-serif;
 }
 
+/*
+ * pin    Featured and Selected works pin and play out with scroll. Tablets, very short windows
+ *        and reduced motion get them stacked instead. Keep in step with lib/pin.ts.
+ * short  pinned on a small laptop: the same layout, tightened to fit under the nav.
+ * stage  wide enough for the pitch card to stand beside the hero portrait.
+ */
+@custom-variant pin (@media (min-width: 1024px) and (min-height: 600px) and (prefers-reduced-motion: no-preference));
+@custom-variant short (@media (min-width: 1024px) and (min-height: 600px) and (max-height: 740px) and (prefers-reduced-motion: no-preference));
+@custom-variant stage (@media (min-width: 1280px) and (min-aspect-ratio: 7/5));
+
 /* Markup that belongs to one look only. Hidden lazy images never download. */
 :where([data-skin="classic"]) .skin-y2k,
 :where([data-skin="y2k"]) .skin-classic {
@@ -337,7 +347,8 @@ html:where([data-skin="y2k"]) {
   }
 }
 
-@media (min-width: 768px) {
+/* The same condition as the `pin:` variant above. */
+@media (min-width: 1024px) and (min-height: 600px) and (prefers-reduced-motion: no-preference) {
   .beat {
     --on: clamp(0, (var(--p, 1) - var(--s)) * 8, 1);
     /* the resting dim never drops body text below AA */
@@ -427,6 +438,59 @@ html:where([data-skin="y2k"]) {
 
 html[data-portrait="3d"] .portrait-fallback {
   opacity: 0;
+}
+
+/* Set straight on the night sky, the soft ink is too faint to read. */
+html[data-theme="dark"] .pitch-inline,
+html[data-theme="dark"] .pitch-inline > * {
+  color: var(--ink);
+}
+
+/* No WebGL (StageMount sets data-gl="none"): flat captures stand in for the 3D devices, and the
+   parts that are nothing but 3D step aside instead of leaving holes. */
+.flat-screens {
+  display: none;
+}
+
+html[data-gl="none"] .flat-screens {
+  display: flex;
+  container-type: size;
+}
+
+html[data-gl="none"] :is(#build, .closing-scene) {
+  display: none;
+}
+
+/* Where you are on the page: the orange moon from the 3D, parked under the current section. */
+.nav-link {
+  position: relative;
+  transition: color 0.3s var(--ease-out);
+}
+
+.nav-link::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  border-radius: 999px;
+  background: var(--accent);
+  opacity: 0;
+  scale: 0;
+  transition:
+    opacity 0.3s var(--ease-out),
+    scale 0.4s var(--ease-out);
+}
+
+.nav-link:is(:hover, [aria-current]) {
+  color: var(--ink);
+}
+
+.nav-link[aria-current]::after {
+  opacity: 1;
+  scale: 1;
 }
 
 @media (pointer: coarse) {
@@ -558,6 +622,11 @@ html[data-portrait="3d"] .portrait-fallback {
     scale: 1.015;
   }
 
+  /* 404: the moon that slipped its ring, drifting. */
+  .lost-moon {
+    animation: lost 7s ease-in-out infinite alternate;
+  }
+
   .dot-pulse::after {
     content: "";
     position: absolute;
@@ -566,6 +635,11 @@ html[data-portrait="3d"] .portrait-fallback {
     background: inherit;
     animation: pulse 2.4s ease-out 3;
   }
+}
+
+@keyframes lost {
+  from { transform: translate(-6px, -5px); }
+  to { transform: translate(12px, 9px); }
 }
 
 @keyframes rise {
@@ -981,36 +1055,6 @@ html[data-portrait="3d"] .portrait-fallback {
   /* Different tile sizes so the pattern never reads as a grid. */
   background-size: 260px 260px, 330px 330px, 370px 370px, 290px 290px, 410px 410px, 250px 250px, auto, auto, auto;
   background-attachment: fixed, fixed, fixed, fixed, fixed, fixed, scroll, scroll, scroll;
-}
-
-@media (prefers-reduced-motion: reduce) and (min-width: 768px) {
-  #work,
-  #works {
-    height: auto;
-  }
-
-  #work > div,
-  #works > div {
-    position: static;
-    height: auto;
-    overflow: visible;
-  }
-
-  #work > div {
-    padding-block: 6rem;
-  }
-
-  #works > div {
-    padding-block: 4rem;
-  }
-
-  #works [data-rail] {
-    flex-wrap: wrap;
-  }
-
-  #work .pin-progress {
-    display: none;
-  }
 }
 
 @media (pointer: coarse) {
@@ -1523,7 +1567,7 @@ html:where([data-skin="wasteland"]) {
 }
 
 /* Phones: the short pitch sits right on the busy street, so it gets a scrap of paper too. */
-:where([data-skin="wasteland"]) #top p.intro-late.md\:hidden {
+:where([data-skin="wasteland"]) #top .pitch-inline {
   padding: 0.6rem 0.9rem;
   border-radius: 4px;
   color: var(--ink);
@@ -1531,7 +1575,7 @@ html:where([data-skin="wasteland"]) {
   box-shadow: 0 8px 18px -12px rgb(var(--shade) / 0.6);
 }
 
-[data-theme="dark"]:where([data-skin="wasteland"]) #top p.intro-late.md\:hidden {
+[data-theme="dark"]:where([data-skin="wasteland"]) #top .pitch-inline {
   background: rgb(20 29 31 / 0.88);
 }
 
