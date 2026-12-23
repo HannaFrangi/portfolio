@@ -163,7 +163,11 @@ test.describe("layout between phone and desktop", () => {
           window.scrollTo({ top: el.getBoundingClientRect().top + scrollY + (el.clientHeight - innerHeight) / 2, behavior: "instant" }),
         );
         for (const part of await page.locator(parts).all()) {
-          await expect.poll(async () => (await part.boundingBox())!.y, `${section} clears the nav`).toBeGreaterThanOrEqual(navBottom);
+          // Even without WebGL, a machine with no GPU can take seconds to draw a new section, and
+          // the page answers nothing until it has.
+          await expect
+            .poll(async () => (await part.boundingBox())!.y, { message: `${section} clears the nav`, timeout: 30_000 })
+            .toBeGreaterThanOrEqual(navBottom);
           const box = (await part.boundingBox())!;
           expect(box.y + box.height).toBeLessThanOrEqual(height);
         }
