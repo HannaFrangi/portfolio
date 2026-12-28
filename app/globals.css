@@ -461,6 +461,104 @@ html[data-gl="none"] :is(#build, .closing-scene) {
   display: none;
 }
 
+/* How I work: a miniature from the planet stands over each step. The secret looks, and browsers
+   without WebGL, keep the drawn icons. */
+.step-scene {
+  display: none;
+}
+
+html[data-skin="classic"]:not([data-gl="none"]) .step-scene {
+  display: block;
+}
+
+html[data-skin="classic"]:not([data-gl="none"]) .step-icon {
+  display: none;
+}
+
+/* The hero planet sinks into the mist instead of being cut off where its section ends. Over the
+   shared canvas (z-30), under the pitch card. */
+.hero-haze {
+  display: none;
+}
+
+:where([data-skin="classic"]) .hero-haze {
+  display: block;
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 31;
+  height: 17svh;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    color-mix(in srgb, var(--mist) 28%, transparent) 45%,
+    color-mix(in srgb, var(--mist) 78%, transparent) 78%,
+    var(--mist)
+  );
+}
+
+/* Whole buildings roll past behind the pitch, so its glass is a good deal thicker. */
+:where([data-skin="classic"]) .pitch-card {
+  background: color-mix(in srgb, var(--paper) 74%, transparent);
+  backdrop-filter: blur(18px);
+}
+
+[data-theme="dark"]:where([data-skin="classic"]) .pitch-card {
+  background: rgb(26 31 22 / 0.8);
+}
+
+/* The closing planet: drag it round. Sideways swipes spin it, up and down still scrolls. */
+.planet-stage {
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.planet-stage:active {
+  cursor: grabbing;
+}
+
+.site-label {
+  position: absolute;
+  bottom: 10px;
+  left: 0;
+  width: max-content;
+  border-radius: 14px;
+  padding: 0.45rem 0.85rem;
+  text-align: center;
+  font-size: 0.8rem;
+  line-height: 1.25;
+  color: var(--ink-soft);
+  background: var(--surface);
+  box-shadow: 0 10px 24px -12px rgb(var(--shade) / 0.6);
+  translate: -50% 0;
+  animation: site-in 0.45s var(--ease-out) both;
+}
+
+.site-label strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  color: var(--ink);
+}
+
+.site-label::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  border-radius: 2px;
+  background: inherit;
+  rotate: 45deg;
+}
+
+@keyframes site-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.92); }
+}
+
 /* Where you are on the page: the orange moon from the 3D, parked under the current section. */
 .nav-link {
   position: relative;
@@ -707,7 +805,33 @@ html[data-gl="none"] :is(#build, .closing-scene) {
 
 /* Generated plates, re-lit for night instead of regenerated. */
 [data-theme="dark"]:where([data-skin="classic"]) .plate-drift img {
-  filter: brightness(0.38) saturate(0.75) contrast(1.08);
+  filter: brightness(0.3) saturate(0.6) contrast(1.1);
+}
+
+/* After dark the painted sky gives way to a real one: deep blue-green overhead, stars, and a
+   last warm line where the town's glow meets the hills. */
+.night-sky {
+  opacity: 0;
+  transition: opacity 1.2s var(--ease-out);
+}
+
+[data-theme="dark"]:where([data-skin="classic"]) .night-sky {
+  opacity: 1;
+  background:
+    radial-gradient(1.6px 1.6px at 12% 18%, #fff, transparent),
+    radial-gradient(1.2px 1.2px at 22% 42%, rgb(255 255 255 / 0.8), transparent),
+    radial-gradient(1.8px 1.8px at 31% 9%, #ffe9c8, transparent),
+    radial-gradient(1.1px 1.1px at 38% 33%, rgb(255 255 255 / 0.7), transparent),
+    radial-gradient(1.4px 1.4px at 47% 6%, #fff, transparent),
+    radial-gradient(1.1px 1.1px at 58% 38%, rgb(255 255 255 / 0.65), transparent),
+    radial-gradient(1.7px 1.7px at 66% 12%, #dfe8ff, transparent),
+    radial-gradient(1.2px 1.2px at 74% 46%, rgb(255 255 255 / 0.75), transparent),
+    radial-gradient(1.5px 1.5px at 83% 21%, #fff, transparent),
+    radial-gradient(1.1px 1.1px at 91% 37%, rgb(255 255 255 / 0.7), transparent),
+    radial-gradient(1.3px 1.3px at 6% 50%, rgb(255 255 255 / 0.6), transparent),
+    radial-gradient(1.3px 1.3px at 95% 8%, #ffe9c8, transparent),
+    radial-gradient(70% 42% at 50% 92%, rgb(240 150 84 / 0.2), transparent 70%),
+    linear-gradient(180deg, rgb(8 13 20 / 0.94) 0%, rgb(13 20 24 / 0.82) 45%, rgb(18 24 18 / 0.35) 100%);
 }
 
 [data-theme="dark"]:where([data-skin="classic"]) .portrait-fallback img {

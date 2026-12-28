@@ -4,11 +4,19 @@ Personal site of Hanna Al Frangi, a React & React Native developer in Lebanon wh
 
 Live: https://portfolio-seven-puce-lxb2vtku9r.vercel.app (moving to a custom domain soon)
 
-## What's on the page
+## The planet (`/`)
+
+The portfolio is a small planet you walk around on. You're the robot; the road goes past a building for every project, and you walk in through the front door, down the hall and out the back. Inside are the project's real screens and what I did on it. There's no score and nothing to unlock.
+
+- **RoboStars** is a robotics workshop with a gate that checks who you are, **TheBooker** a salon, **SMS Cleaning** a dirty floor that comes up clean wherever you walk, **HomeRoots** a living room and **Reevu** a restaurant. The observatory on the hill is the "About me", the rocket is the contact page, and one plot is still free.
+- Walk with the arrow keys or `WASD` (`Shift` runs), or click where you want to go. On a phone, drag to walk or tap a spot. The list of places walks you to any door by itself, and **Skip the walk** goes straight in.
+- **Just show me the site** is on screen the whole time and opens the regular page at `/site`. Browsers without WebGL are sent there by themselves, and old links such as `/#work` still land on the right section.
+
+## The regular page (`/site`)
 
 A light, retro-futurist "space-age studio": sage and cream, soft 3D clay shapes, frosted cards, and one burnt-orange accent.
 
-- **Hero:** a cut-out portrait among 3D planets, with availability and a link to the work.
+- **Hero:** a cut-out portrait standing on a tiny planet that has a building for every project, with availability and a link to the work.
 - **Featured project (RoboStars):** a pinned section where a tablet scrolls the real site as you scroll.
 - **Selected works:** a sideways rail of client projects (a grid on tablets, a stack on phones). Each device screen shows a full-page capture of the live site and scrolls from top to bottom while its card is on screen.
 - **About, Toolkit, and a "Currently" card.**
@@ -26,6 +34,15 @@ A light, retro-futurist "space-age studio": sage and cream, soft 3D clay shapes,
 
 ## How it's built
 
+### The planet
+
+- **The walking knows nothing about graphics.** `lib/planet/` is plain functions over plain data: the lie of the land, what's in the way, how to get from door to door, and what every stop says. The tests walk every route in milliseconds.
+- **The rooms are modelled in Blender** (`blender/rooms.py`) with only their light baked, so painted edges stay sharp up close. The same script writes `lib/planet/rooms.json`, which tells the walking code where the furniture, screens and stops are.
+- **The scene is three.js without React** (`components/planet/engine/`): `outdoors.ts` is the planet, `hall.ts` a room, and `stage.ts` switches between them and loads a room while you're still walking up to it. The materials ask which side of the planet they're on, so day, dusk and night sweep across it.
+- **The words are ordinary HTML** (`Hud.tsx`) from `lib/content.ts`, so they work with a keyboard and a screen reader. Sounds are synthesised in `sound.ts`; there are no audio files.
+
+### The regular page
+
 - **One WebGL canvas for the whole page.** `components/three/Stage.tsx` mounts a single fixed, transparent canvas; every 3D spot on the page is a drei `View` that paints into it, so the site only ever uses one GL context.
 - **Scroll drives everything.** `components/ScrollDriver.tsx` writes each section's progress into a CSS variable and slides the Works rail sideways while its section is pinned. Sections only pin when a whole frame fits: at least 1024×600, without reduced motion. That rule lives in two places that must match, `lib/pin.ts` and the `pin:` variant in `globals.css`.
 - **Adaptive quality.** The canvas lowers its resolution when frames drop and switches to smaller screen textures on slow devices (`lib/quality.ts`).
@@ -37,24 +54,30 @@ A light, retro-futurist "space-age studio": sage and cream, soft 3D clay shapes,
 
 ```
 app/
-  page.tsx          the whole page, section by section, plus the JSON-LD
+  page.tsx          the planet, plus the same facts as text for crawlers and screen readers
+  site/page.tsx     the regular page, section by section
   not-found.tsx     the 404 page
   layout.tsx        fonts, metadata, theme boot script
   globals.css       design tokens (light + Night shift) and component styles
   llms.txt/         plain-text summary for AI assistants
   robots.ts, sitemap.ts
 components/
-  three/            Stage (shared canvas), scenes, and 3D pieces (devices, robot, blobs)
+  planet/           the walkable planet: scene engine, controls, words, sound
+  three/            Stage (shared canvas), scenes, and 3D pieces (planet, landmarks, robot, devices)
   RobotBuilder.tsx  build-a-bot game
   EasterEggs.tsx    console greeting and the after-midnight extras
   ...
 lib/
   content.ts        all the copy: projects, experience, toolkit, "Currently"
+  planet/           the land, the places, the rooms and how to walk in them
+  json-ld.ts        structured data, shared by both pages
   site.ts           the public URL used in metadata
 public/textures/    site captures shown on the device screens (+ -sm versions for slow devices)
+public/models/      the planet, robot and devices, built from blender/ (+ -sm textures for slow devices)
+blender/            Python that models, lights and bakes them
 ```
 
-Most text changes only need `lib/content.ts`. The page, `llms.txt` and the structured data all read from it.
+Most text changes only need `lib/content.ts`. Both pages, `llms.txt` and the structured data all read from it.
 
 ## Running it
 
@@ -63,6 +86,16 @@ npm install
 npm run dev     # http://localhost:3000
 npm run lint
 npm run build
+```
+
+### The 3D models
+
+The planet, its buildings, the robot and the devices are modelled by Python in `blender/`, with their light baked into textures (one set for day, one for Night shift). To change them, edit `blender/landmarks.py` (or `blender/rooms.py` for the insides) and run this with [Blender](https://www.blender.org) installed:
+
+```bash
+npm run models                                                        # full quality
+blender -b --factory-startup -P blender/build.py -- preview world     # just renders, into blender/out
+blender -b --factory-startup -P blender/build.py -- rooms room=sms    # one room, then node blender/pack.mjs
 ```
 
 In development, **Shift+M** toggles the midnight easter egg so it can be checked at any hour. It is stripped from production builds.
@@ -77,7 +110,7 @@ npx playwright install chromium   # once
 npm run test:e2e                  # or PW_CHANNEL=chrome npm run test:e2e to use your installed Chrome
 ```
 
-They check that the page loads without errors and starts the 3D, survives without WebGL, never scrolls sideways, fits tablets and small laptops, and that the current-section marker, the 404 page, Night shift, build-a-bot, Copy email, the midnight badge, reduced motion, the SEO endpoints, the JSON-LD and the security headers all work.
+For the planet they walk every route between the doors and down every hall, check that nobody gets through a wall, then go through it in a browser by keyboard and by touch, and check that it ends with a way to write to Hanna and hands over to `/site` without WebGL. For the regular page they check that it loads without errors and starts the 3D, survives without WebGL, never scrolls sideways, fits tablets and small laptops, and that the current-section marker, the 404 page, Night shift, build-a-bot, Copy email, the midnight badge, reduced motion, the SEO endpoints, the JSON-LD and the security headers all work.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs lint, typecheck, build and these tests on every pull request and on every push to `production`.
 
@@ -89,7 +122,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs lint, typecheck, build and thes
 
 ## SEO and AI search
 
-The page is server-rendered and open to all crawlers. It ships a sitemap, `robots.txt`, `llms.txt`, Open Graph images, and a linked `Person` / `ProfilePage` / `CreativeWork` JSON-LD graph built from `lib/content.ts`.
+Both pages are server-rendered and open to all crawlers. The site ships a sitemap, `robots.txt`, `llms.txt`, Open Graph images, and a linked `Person` / `ProfilePage` / `CreativeWork` JSON-LD graph built from `lib/content.ts`.
 
 ## Workflow
 

@@ -62,6 +62,8 @@ export default function Stage() {
       dpr={dpr}
       // MSAA is expensive on phones and barely visible at their pixel density.
       gl={{ alpha: true, antialias: getQuality() === "high", powerPreference: "high-performance" }}
+      // Only the planet's sun casts shadows, and only here: phones rely on the baked ones.
+      shadows={quality === "high" ? { enabled: true, type: THREE.PCFShadowMap } : false}
       onCreated={({ gl }) => {
         gl.toneMapping = THREE.NeutralToneMapping;
         // Dev-only handle for the performance harness; stripped from production builds.

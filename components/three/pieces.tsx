@@ -3,10 +3,13 @@
 import { useMemo, useRef } from "react";
 import * as THREE from "three";
 import { useFrame, type ThreeElements } from "@react-three/fiber";
-import { RoundedBox, useTexture } from "@react-three/drei";
+import { useTexture } from "@react-three/drei";
 import { rippleShader, useScreenRipple, type RippleUniforms } from "./ripple";
 import { textureFor, useQuality } from "@/lib/quality";
-import { FinishMaterial, blobGeometry, clamp01, easeOutBack, grainTexture, motion, palette, useDetail, useSwatch, type Finish } from "./kit";
+import { useTheme } from "@/lib/theme";
+import { FinishMaterial, clamp01, easeOutBack, grainTexture, motion, palette, useDetail, useSwatch } from "./kit";
+import { useModel } from "./world";
+import { drawReevu } from "./reevu-screen";
 
 type V3 = [number, number, number];
 
@@ -14,102 +17,6 @@ type V3 = [number, number, number];
 function pop(time: number, delay?: number) {
   if (delay === undefined || motion.reduced) return 1;
   return Math.max(0, easeOutBack(clamp01((time - delay) / 0.9)));
-}
-
-/** A floating organic lump. Bobs and turns slowly on its own clock; can pop in on load. */
-export function Blob({
-  seed,
-  position,
-  scale = 1,
-  color = palette.sage,
-  finish = "flock",
-  amount = 0.22,
-  speed = 1,
-  delay,
-}: {
-  seed: number;
-  position: V3;
-  scale?: number;
-  color?: string;
-  finish?: Finish;
-  amount?: number;
-  speed?: number;
-  delay?: number;
-}) {
-  const mesh = useRef<THREE.Mesh>(null);
-  const detail = useDetail();
-  const geometry = useMemo(() => blobGeometry(seed, amount, detail.blob), [seed, amount, detail.blob]);
-  useFrame((state) => {
-    const m = mesh.current;
-    if (!m) return;
-    const time = state.clock.elapsedTime;
-    m.scale.setScalar(scale * pop(time, delay));
-    if (motion.reduced) return;
-    const t = time * speed + seed;
-    m.position.y = position[1] + Math.sin(t * 0.8) * 0.08;
-    m.rotation.set(Math.sin(t * 0.3) * 0.25, t * 0.15, Math.cos(t * 0.25) * 0.2);
-  });
-  return (
-    <mesh ref={mesh} geometry={geometry} position={position} scale={delay === undefined ? scale : 0}>
-      <FinishMaterial finish={finish} color={color} />
-    </mesh>
-  );
-}
-
-export function Sphere({
-  position,
-  scale = 1,
-  color = palette.cream,
-  finish = "clay",
-  delay,
-}: {
-  position: V3;
-  scale?: number;
-  color?: string;
-  finish?: Finish;
-  delay?: number;
-}) {
-  const mesh = useRef<THREE.Mesh>(null);
-  const detail = useDetail();
-  useFrame((state) => {
-    if (mesh.current && delay !== undefined) mesh.current.scale.setScalar(scale * pop(state.clock.elapsedTime, delay));
-  });
-  return (
-    <mesh ref={mesh} position={position} scale={delay === undefined ? scale : 0}>
-      <sphereGeometry args={[1, detail.sphere, Math.round(detail.sphere * 0.75)]} />
-      <FinishMaterial finish={finish} color={color} />
-    </mesh>
-  );
-}
-
-export function Donut({
-  position,
-  rotation = [0, 0, 0],
-  scale = 1,
-  color = palette.sand,
-  finish = "clay",
-  delay,
-}: {
-  position: V3;
-  rotation?: V3;
-  scale?: number;
-  color?: string;
-  finish?: Finish;
-  delay?: number;
-}) {
-  const mesh = useRef<THREE.Mesh>(null);
-  useFrame((state, delta) => {
-    const m = mesh.current;
-    if (!m) return;
-    if (delay !== undefined) m.scale.setScalar(scale * pop(state.clock.elapsedTime, delay));
-    if (!motion.reduced) m.rotation.z += delta * 0.3;
-  });
-  return (
-    <mesh ref={mesh} position={position} rotation={rotation} scale={delay === undefined ? scale : 0}>
-      <torusGeometry args={[1, 0.42, 48, 96]} />
-      <FinishMaterial finish={finish} color={color} />
-    </mesh>
-  );
 }
 
 /* -------------------------------------------------------------- planets */
@@ -281,6 +188,7 @@ export function Orbit({
   planetSize = 0.12,
   phase = 0,
   delay,
+  children,
 }: {
   radius: number;
   tilt?: V3;
@@ -290,6 +198,8 @@ export function Orbit({
   planetSize?: number;
   phase?: number;
   delay?: number;
+  /** What rides the ring instead of the little planet. Its +Y points the way it's going. */
+  children?: React.ReactNode;
 }) {
   const rider = useRef<THREE.Group>(null);
   const ring = useRef<THREE.Group>(null);
@@ -310,10 +220,14 @@ export function Orbit({
           <FinishMaterial finish="chrome" color={palette.chrome} />
         </mesh>
         <group ref={rider}>
-          <mesh position={[radius, 0, 0]} scale={planetSize}>
-            <sphereGeometry args={[1, 32, 24]} />
-            <FinishMaterial finish="glow" color={planet} />
-          </mesh>
+          {children ? (
+            <group position={[radius, 0, 0]}>{children}</group>
+          ) : (
+            <mesh position={[radius, 0, 0]} scale={planetSize}>
+              <sphereGeometry args={[1, 32, 24]} />
+              <FinishMaterial finish="glow" color={planet} />
+            </mesh>
+          )}
         </group>
       </group>
     </group>
@@ -321,6 +235,25 @@ export function Orbit({
 }
 
 /* ------------------------------------------------------------ screens */
+
+/** A flat panel with rounded corners, its UVs running 0..1 across it like a plane's. */
+function screenGeometry(w: number, h: number, r: number) {
+  const s = new THREE.Shape();
+  const x = w / 2, y = h / 2;
+  s.moveTo(-x + r, -y);
+  s.lineTo(x - r, -y);
+  s.absarc(x - r, -y + r, r, -Math.PI / 2, 0, false);
+  s.lineTo(x, y - r);
+  s.absarc(x - r, y - r, r, 0, Math.PI / 2, false);
+  s.lineTo(-x + r, y);
+  s.absarc(-x + r, y - r, r, Math.PI / 2, Math.PI, false);
+  s.lineTo(-x, -y + r);
+  s.absarc(-x + r, -y + r, r, Math.PI, Math.PI * 1.5, false);
+  const geo = new THREE.ShapeGeometry(s, 10);
+  const pos = geo.attributes.position, uv = geo.attributes.uv;
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / w + 0.5, pos.getY(i) / h + 0.5);
+  return geo;
+}
 
 /**
  * Signature move: a device screen showing a full-page capture of the real site,
@@ -331,18 +264,20 @@ function ScrollingScreen({
   texture: given,
   width,
   height,
+  radius,
   scroll,
 }: {
   src?: string;
   texture?: THREE.Texture;
   width: number;
   height: number;
+  radius: number;
   scroll?: () => number;
 }) {
   const { mesh, uniforms } = useScreenRipple(width / height);
+  const geometry = useMemo(() => screenGeometry(width, height, radius), [width, height, radius]);
   return (
-    <mesh ref={mesh}>
-      <planeGeometry args={[width, height]} />
+    <mesh ref={mesh} geometry={geometry}>
       {given ? (
         <ScreenMaterial texture={given} aspect={width / height} scroll={scroll} ripple={uniforms} />
       ) : (
@@ -401,319 +336,123 @@ function ScreenMaterial({
   return <meshBasicMaterial ref={material} map={map} toneMapped={false} onBeforeCompile={compile} />;
 }
 
-const BEZEL = "#20241a";
-
 type DeviceProps = { src?: string; texture?: THREE.Texture; scroll?: () => number } & ThreeElements["group"];
 
+/** Shared finishes for the device shells modelled in blender/devices.py. */
+const metal = new THREE.MeshStandardMaterial({ color: "#c9ccc0", metalness: 0.92, roughness: 0.3 });
+const HARDWARE: Record<string, THREE.Material> = {
+  metal,
+  glass: new THREE.MeshPhysicalMaterial({ color: "#0f120b", roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.06 }),
+  dark: new THREE.MeshStandardMaterial({ color: "#1d2116", roughness: 0.5 }),
+  well: new THREE.MeshStandardMaterial({ color: "#262a1e", roughness: 0.7 }),
+  key: new THREE.MeshStandardMaterial({ color: "#3a4030", roughness: 0.6 }),
+  trackpad: new THREE.MeshStandardMaterial({ color: "#b9bdb0", metalness: 0.7, roughness: 0.38 }),
+};
+
+/** The parts of one device from devices.glb whose names start with `prefix`. */
+function Shell({ prefix }: { prefix: string }) {
+  const { scene } = useModel("devices");
+  const parts = useMemo(
+    () =>
+      scene.children
+        .filter((o) => o.name.startsWith(prefix))
+        .map((o) => {
+          const part = o.clone(true);
+          part.traverse((m) => {
+            const mesh = m as THREE.Mesh;
+            if (mesh.isMesh) mesh.material = HARDWARE[(mesh.material as THREE.Material).name] ?? metal;
+          });
+          return part;
+        }),
+    [scene, prefix],
+  );
+  return parts.map((o) => <primitive key={o.name} object={o} dispose={null} />);
+}
+
 export function Tablet({ src, texture, scroll, ...props }: DeviceProps) {
-  const w = 3.2, h = 2.2;
   return (
     <group {...props}>
-      <RoundedBox args={[w, h, 0.14]} radius={0.14} smoothness={6}>
-        <meshPhysicalMaterial color={BEZEL} roughness={0.35} clearcoat={0.8} clearcoatRoughness={0.2} />
-      </RoundedBox>
-      <group position={[0, 0, 0.072]}>
-        <ScrollingScreen src={src} texture={texture} width={w - 0.2} height={h - 0.2} scroll={scroll} />
+      <Shell prefix="tablet" />
+      <group position={[0, 0, 0.0625]}>
+        <ScrollingScreen src={src} texture={texture} width={3.02} height={2.02} radius={0.085} scroll={scroll} />
       </group>
     </group>
   );
 }
 
 export function Phone({ src, scroll, ...props }: DeviceProps) {
-  const w = 1.05, h = 2.18;
   return (
     <group {...props}>
-      <RoundedBox args={[w, h, 0.11]} radius={0.16} smoothness={6}>
-        <meshPhysicalMaterial color={BEZEL} roughness={0.35} clearcoat={0.8} clearcoatRoughness={0.2} />
-      </RoundedBox>
-      <group position={[0, 0, 0.057]}>
-        <ScrollingScreen src={src} width={w - 0.09} height={h - 0.09} scroll={scroll} />
+      <Shell prefix="phone" />
+      <group position={[0, 0, 0.0625]}>
+        <ScrollingScreen src={src} width={0.955} height={2.085} radius={0.115} scroll={scroll} />
       </group>
+      {/* camera pill, on the glass above the picture */}
+      <mesh position={[0, 0.955, 0.0635]} rotation-z={Math.PI / 2}>
+        <capsuleGeometry args={[0.03, 0.13, 4, 12]} />
+        <meshBasicMaterial color="#0f120b" />
+      </mesh>
     </group>
   );
 }
 
 export function Laptop({ src, scroll, lean = -0.28, ...props }: DeviceProps & { lean?: number }) {
-  const w = 3.3, d = 2.2;
   return (
     <group {...props}>
-      <RoundedBox args={[w, 0.1, d]} radius={0.05} smoothness={4} position={[0, 0, d / 2]}>
-        <meshStandardMaterial color="#d7d9d2" metalness={0.6} roughness={0.35} />
-      </RoundedBox>
-      <mesh position={[0, 0.052, d / 2 + 0.1]} rotation-x={-Math.PI / 2}>
-        <planeGeometry args={[w * 0.82, d * 0.48]} />
-        <meshStandardMaterial color="#b9bcb2" roughness={0.6} />
-      </mesh>
+      <Shell prefix="laptop_base" />
       {/* lid, hinged at the back edge */}
       <group position={[0, 0.05, 0]} rotation-x={lean}>
-        <RoundedBox args={[w, d, 0.07]} radius={0.05} smoothness={4} position={[0, d / 2, 0]}>
-          <meshStandardMaterial color="#d7d9d2" metalness={0.6} roughness={0.35} />
-        </RoundedBox>
-        <group position={[0, d / 2, 0.037]}>
-          <mesh>
-            <planeGeometry args={[w - 0.12, d - 0.12]} />
-            <meshBasicMaterial color={BEZEL} />
-          </mesh>
-          <group position={[0, 0, 0.001]}>
-            <ScrollingScreen src={src} width={w - 0.3} height={d - 0.3} scroll={scroll} />
-          </group>
+        <Shell prefix="laptop_lid" />
+        <group position={[0, 1.1, 0.0405]}>
+          <ScrollingScreen src={src} width={3.06} height={1.96} radius={0.06} scroll={scroll} />
         </group>
       </group>
     </group>
   );
 }
 
-/* -------------------------------------------------------------- robot */
-
-/** Mutable drive for the robot, written by the scene each frame. */
-export type RobotDrive = {
-  walking: number;
-  waving: number;
-  /** Optional gaze (-1..1); when set, the head tracks it instead of idling. */
-  lookX?: number;
-  lookY?: number;
-  /** 0 awake, 1 asleep: head droops, eyes dim, slow breathing. */
-  sleep?: number;
-};
-
-/** A 1970s toy robot: cream shell, visor, orange eyes, chrome antenna. Walks and waves on cue. */
-export function Robot({ drive, ...props }: { drive?: { current: RobotDrive } } & ThreeElements["group"]) {
-  const arm = useRef<THREE.Group>(null);
-  const head = useRef<THREE.Group>(null);
-  const body = useRef<THREE.Group>(null);
-  const legL = useRef<THREE.Group>(null);
-  const legR = useRef<THREE.Group>(null);
-  const eyes = useRef<THREE.MeshStandardMaterial>(null);
-  useFrame((state) => {
-    const t = state.clock.elapsedTime;
-    const walking = motion.reduced ? 0 : (drive?.current.walking ?? 0);
-    const waving = motion.reduced ? 0 : (drive?.current.waving ?? 1);
-    const stride = Math.sin(t * 10) * 0.55 * walking;
-    if (legL.current) legL.current.rotation.x = stride;
-    if (legR.current) legR.current.rotation.x = -stride;
-    const sleep = drive?.current.sleep ?? 0;
-    if (body.current) {
-      body.current.position.y = Math.abs(Math.sin(t * 10)) * 0.06 * walking;
-      body.current.scale.y = 1 + Math.sin(t * 1.6) * 0.015 * sleep;
+/** A soft pool of shade under something that floats. Lies flat; needs no lights. */
+let shade: THREE.DataTexture | null = null;
+function shadeTexture() {
+  if (shade) return shade;
+  const n = 64;
+  const data = new Uint8Array(n * n * 4);
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      const d = Math.min(1, Math.hypot(x - n / 2 + 0.5, y - n / 2 + 0.5) / (n / 2));
+      data.set([255, 255, 255, Math.round(255 * (0.5 + 0.5 * Math.cos(Math.PI * d)) ** 1.6)], (y * n + x) * 4);
     }
-    // Arm swings with the walk, then lifts into a wave.
-    if (arm.current) arm.current.rotation.z = 0.25 + waving * (2.05 + Math.sin(t * 5) * 0.4) - stride * 0.4 * (1 - waving);
-    const h = head.current;
-    if (h && !motion.reduced) {
-      const d = drive?.current;
-      if (d?.lookX !== undefined) {
-        h.rotation.y += (d.lookX * 0.7 * (1 - sleep) - h.rotation.y) * 0.12;
-        h.rotation.x += ((d.lookY ?? 0) * -0.35 * (1 - sleep) + sleep * 0.45 - h.rotation.x) * 0.12;
-      } else {
-        h.rotation.y = Math.sin(t * 0.7) * 0.25 * (1 - walking);
-      }
-    }
-    if (eyes.current) eyes.current.emissiveIntensity = (Math.sin(t * 1.3) > 0.97 ? 0.1 : 1.6) * (1 - sleep * 0.92);
-  });
-  const cream = palette.cream;
-  const accent = palette.accent;
-  const shell = <meshPhysicalMaterial color={cream} roughness={0.45} clearcoat={0.6} clearcoatRoughness={0.3} />;
-  const trim = <FinishMaterial finish="flock" color={palette.moss} />;
-  const chrome = <meshStandardMaterial color={palette.chrome} metalness={1} roughness={0.15} />;
+  shade = new THREE.DataTexture(data, n, n);
+  shade.magFilter = shade.minFilter = THREE.LinearFilter;
+  shade.needsUpdate = true;
+  return shade;
+}
+
+export function Shade({ size = [2, 1], opacity = 0.35, ...props }: { size?: [number, number]; opacity?: number } & ThreeElements["group"]) {
+  const dark = useTheme() === "dark";
   return (
     <group {...props}>
-      {/* legs pivot at the hip */}
-      {[-0.3, 0.3].map((x) => (
-        <group key={x} ref={x < 0 ? legL : legR} position={[x, 0.72, 0]}>
-          <RoundedBox args={[0.42, 0.18, 0.55]} radius={0.08} position={[0, -0.63, 0.05]}>{trim}</RoundedBox>
-          <mesh position={[0, -0.27, 0]}>
-            <cylinderGeometry args={[0.1, 0.1, 0.55, 24]} />
-            {chrome}
-          </mesh>
-        </group>
-      ))}
-      <group ref={body}>
-        <RoundedBox args={[1.25, 1.1, 0.8]} radius={0.22} smoothness={6} position={[0, 1.3, 0]}>{shell}</RoundedBox>
-        <RoundedBox args={[0.7, 0.5, 0.05]} radius={0.06} position={[0, 1.33, 0.41]}>{trim}</RoundedBox>
-        <mesh position={[0.18, 1.33, 0.44]} rotation-x={Math.PI / 2}>
-          <cylinderGeometry args={[0.08, 0.08, 0.04, 24]} />
-          <meshStandardMaterial color={accent} emissive={accent} emissiveIntensity={0.4} />
-        </mesh>
-        <mesh position={[-0.15, 1.33, 0.44]} rotation-x={Math.PI / 2}>
-          <cylinderGeometry args={[0.05, 0.05, 0.04, 24]} />
-          {chrome}
-        </mesh>
-        <group position={[-0.72, 1.6, 0]} rotation-z={-0.25}>
-          <mesh position={[0, -0.35, 0]}>
-            <capsuleGeometry args={[0.12, 0.5, 8, 16]} />
-            {trim}
-          </mesh>
-        </group>
-        <group ref={arm} position={[0.72, 1.6, 0]} rotation-z={2.3}>
-          <mesh position={[0, -0.35, 0]}>
-            <capsuleGeometry args={[0.12, 0.5, 8, 16]} />
-            {trim}
-          </mesh>
-          <mesh position={[0, -0.72, 0]}>
-            <sphereGeometry args={[0.14, 24, 16]} />
-            {chrome}
-          </mesh>
-        </group>
-        <group ref={head} position={[0, 2.25, 0]}>
-          <RoundedBox args={[1, 0.72, 0.78]} radius={0.24} smoothness={6}>{shell}</RoundedBox>
-          <RoundedBox args={[0.78, 0.36, 0.05]} radius={0.12} position={[0, 0.02, 0.38]}>
-            <meshPhysicalMaterial color="#1c2116" roughness={0.1} clearcoat={1} />
-          </RoundedBox>
-          {[-0.18, 0.18].map((x) => (
-            <mesh key={x} position={[x, 0.02, 0.42]}>
-              <sphereGeometry args={[0.07, 24, 16]} />
-              <meshStandardMaterial ref={x < 0 ? eyes : undefined} color={accent} emissive={accent} emissiveIntensity={1.6} toneMapped={false} />
-            </mesh>
-          ))}
-          <mesh position={[0, 0.55, 0]}>
-            <cylinderGeometry args={[0.025, 0.025, 0.4, 12]} />
-            {chrome}
-          </mesh>
-          <mesh position={[0, 0.78, 0]}>
-            <sphereGeometry args={[0.08, 24, 16]} />
-            <meshStandardMaterial color={accent} emissive={accent} emissiveIntensity={0.8} />
-          </mesh>
-          {[-0.53, 0.53].map((x) => (
-            <mesh key={x} position={[x, 0, 0]} rotation-z={Math.PI / 2}>
-              <cylinderGeometry args={[0.12, 0.12, 0.08, 24]} />
-              {chrome}
-            </mesh>
-          ))}
-        </group>
-      </group>
+      <mesh rotation-x={-Math.PI / 2} scale={[size[0], size[1], 1]} renderOrder={-1}>
+        <planeGeometry args={[1, 1]} />
+        <meshBasicMaterial color={dark ? "#000000" : "#4d5233"} map={shadeTexture()} transparent opacity={opacity} depthWrite={false} toneMapped={false} />
+      </mesh>
     </group>
   );
 }
 
 /* -------------------------------------------------------------- reevu */
 
-/**
- * Reevu has no public site and no screenshot yet, so its screen is drawn:
- * a tall review dashboard in the site palette (shapes, not invented numbers),
- * tall enough to scroll like the real captures.
- */
+/** Reevu's drawn screen (see reevu-screen.ts) as a texture. */
 export function useReevuScreen() {
   // Drawn at half resolution on the low tier, like the photographed screens.
   const k = useQuality() === "low" ? 0.5 : 1;
   return useMemo(() => {
     if (typeof document === "undefined") return undefined;
-    const W = 1200, H = 2600;
-    const c = document.createElement("canvas");
-    c.width = W * k;
-    c.height = H * k;
-    const g = c.getContext("2d");
-    if (!g) return undefined;
-    g.scale(k, k);
-    const round = (x: number, y: number, w: number, h: number, r: number, fill: string) => {
-      g.fillStyle = fill;
-      g.beginPath();
-      g.roundRect(x, y, w, h, r);
-      g.fill();
-    };
-    const star = (cx: number, cy: number, on: boolean) => {
-      g.fillStyle = on ? "#E0703A" : "#DBDFD9";
-      g.beginPath();
-      for (let k = 0; k < 10; k++) {
-        const a = (k * Math.PI) / 5 - Math.PI / 2;
-        const rad = k % 2 ? 7 : 16;
-        g.lineTo(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad);
-      }
-      g.fill();
-    };
-    const lines = (x: number, y: number, widths: number[], color = "#DBDFD9") =>
-      widths.forEach((w, i) => round(x, y + i * 24, w, 12, 6, color));
-
-    g.fillStyle = "#F4F1E8";
-    g.fillRect(0, 0, W, H);
-    round(0, 0, 230, H, 0, "#595F3E");
-    g.fillStyle = "#EDE8DC";
-    g.font = "700 40px system-ui, sans-serif";
-    g.fillText("Reevu", 40, 80);
-    for (let i = 0; i < 7; i++) round(40, 150 + i * 62, i === 1 ? 150 : 120, 22, 11, i === 1 ? "#E0703A" : "rgba(237,232,220,0.35)");
-
-    g.fillStyle = "#13180A";
-    g.font = "600 34px system-ui, sans-serif";
-    g.fillText("Business panel", 280, 80);
-    round(900, 50, 250, 44, 22, "#DBDFD9");
-
-    // rating cards
-    for (let i = 0; i < 3; i++) {
-      round(280 + i * 300, 130, 270, 150, 20, "#FFFFFF");
-      round(305 + i * 300, 160, 110, 16, 8, "#C2B396");
-      for (let s = 0; s < 5; s++) star(320 + i * 300 + s * 40, 230, s < 4 - (i % 2));
-    }
-    // trend chart
-    round(280, 310, 570, 440, 20, "#FFFFFF");
-    const bars = [0.35, 0.5, 0.42, 0.66, 0.58, 0.8, 0.72, 0.9];
-    bars.forEach((b, i) => round(320 + i * 62, 700 - b * 320, 38, b * 320, 10, i === bars.length - 1 ? "#738B54" : "#959D69"));
-    round(880, 310, 270, 440, 20, "#FFFFFF");
-    for (let i = 0; i < 5; i++) {
-      round(905, 340 + i * 82, 44, 44, 22, i % 2 ? "#C2B396" : "#959D69");
-      lines(965, 346 + i * 82, [150, 110], "#595F3E");
-    }
-
-    // recent reviews
-    g.fillStyle = "#13180A";
-    g.font = "600 30px system-ui, sans-serif";
-    g.fillText("Recent reviews", 280, 820);
-    for (let i = 0; i < 6; i++) {
-      const y = 860 + i * 170;
-      round(280, y, 870, 150, 20, "#FFFFFF");
-      round(305, y + 25, 56, 56, 28, i % 2 ? "#C2B396" : "#959D69");
-      lines(380, y + 30, [180, 120], "#595F3E");
-      for (let s = 0; s < 5; s++) star(1000 + s * 30, y + 45, s < 5 - (i % 3));
-      lines(305, y + 100, [760, 540]);
-    }
-
-    // moderation queue (super admin)
-    g.fillStyle = "#13180A";
-    g.fillText("Moderation queue", 280, 1920);
-    for (let i = 0; i < 4; i++) {
-      const y = 1960 + i * 150;
-      round(280, y, 870, 130, 20, "#FFFFFF");
-      lines(305, y + 30, [420, 300]);
-      round(900, y + 40, 100, 44, 22, "#738B54");
-      round(1015, y + 40, 110, 44, 22, "#EDE8DC");
-    }
-
-    const t = new THREE.CanvasTexture(c);
+    const t = new THREE.CanvasTexture(drawReevu(k));
     t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = 8;
     return t;
   }, [k]);
-}
-
-/* ---------------------------------------------------------------- pod */
-
-/** The Futuro pod from the hero photo: a white saucer with a window band, legs and a soft glow. */
-export function Pod(props: ThreeElements["group"]) {
-  const white = palette.cream;
-  const glow = palette.accent;
-  return (
-    <group {...props}>
-      <mesh scale={[1, 0.42, 1]}>
-        <sphereGeometry args={[0.6, 48, 24]} />
-        <meshPhysicalMaterial color={white} roughness={0.3} clearcoat={0.9} />
-      </mesh>
-      <mesh rotation-x={Math.PI / 2}>
-        <torusGeometry args={[0.56, 0.05, 12, 48]} />
-        <meshPhysicalMaterial color="#27304a" roughness={0.1} clearcoat={1} />
-      </mesh>
-      {[0, 1, 2, 3].map((i) => {
-        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-        return (
-          <mesh key={i} position={[Math.cos(a) * 0.38, -0.36, Math.sin(a) * 0.38]} rotation={[Math.sin(a) * 0.3, 0, -Math.cos(a) * 0.3]}>
-            <cylinderGeometry args={[0.02, 0.02, 0.3, 8]} />
-            <FinishMaterial finish="chrome" color={palette.chrome} />
-          </mesh>
-        );
-      })}
-      <mesh position={[0, -0.24, 0]} scale={[1, 0.3, 1]}>
-        <sphereGeometry args={[0.16, 20, 12]} />
-        <meshStandardMaterial color={glow} emissive={glow} emissiveIntensity={1.2} toneMapped={false} />
-      </mesh>
-    </group>
-  );
 }
 
 /* ---------------------------------------------------------- robostars logo */
@@ -785,48 +524,3 @@ function buildLogoParts() {
   ] as { geo: THREE.ExtrudeGeometry; flat: THREE.BufferGeometry; color: string; from: V3; star?: boolean }[];
 }
 
-/**
- * The RoboStars logo as a glossy 3D badge. `assemble()` (0..1) flies the pieces in and
- * clicks them together; once built, the star spins on its own axis and the badge floats.
- */
-export function LogoBadge({ assemble, ...props }: { assemble: () => number } & ThreeElements["group"]) {
-  const parts = useMemo(() => logoParts(), []);
-  const refs = useRef<(THREE.Mesh | null)[]>([]);
-  const whole = useRef<THREE.Group>(null);
-  // Star pivots around its own centre, not the badge origin.
-  const starCentre = useMemo(() => px(358, 690), []);
-  useFrame((state) => {
-    const a = motion.reduced ? 1 : clamp01(assemble());
-    const t = state.clock.elapsedTime;
-    parts.forEach((part, i) => {
-      const m = refs.current[i];
-      if (!m) return;
-      // Stagger: antenna first, point last; each snaps in with a little overshoot.
-      const k = Math.max(0, easeOutBack(clamp01(a * 1.6 - i * 0.12)));
-      const off = 1 - k;
-      m.position.set(part.from[0] * off, part.from[1] * off, part.from[2] * off);
-      m.rotation.set(part.from[1] * off * 1.5, part.from[0] * off * 2, 0);
-      if (part.star && a >= 1 && !motion.reduced) {
-        m.rotation.y = t * 1.4;
-        m.position.x = starCentre.x - starCentre.x * Math.cos(t * 1.4);
-        m.position.z = starCentre.x * Math.sin(t * 1.4);
-      }
-      m.visible = a > i * 0.075;
-    });
-    if (whole.current && !motion.reduced) {
-      whole.current.position.y = Math.sin(t * 1.1) * 0.05;
-      whole.current.rotation.y = Math.sin(t * 0.6) * 0.35;
-    }
-  });
-  return (
-    <group {...props}>
-      <group ref={whole}>
-        {parts.map((part, i) => (
-          <mesh key={i} ref={(m) => void (refs.current[i] = m)} geometry={part.geo} position={[0, 0, -0.035]}>
-            <meshPhysicalMaterial color={part.color} roughness={0.25} clearcoat={1} clearcoatRoughness={0.1} />
-          </mesh>
-        ))}
-      </group>
-    </group>
-  );
-}

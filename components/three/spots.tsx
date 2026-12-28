@@ -51,4 +51,16 @@ export const FeaturedSpot = skinned<ComponentProps<Classic["FeaturedSpot"]>>("Fe
 export const DeviceSpot = skinned<ComponentProps<Classic["DeviceSpot"]>>("DeviceSpot");
 export const BuilderSpot = skinned<ComponentProps<Classic["BuilderSpot"]>>("BuilderSpot");
 export const ClosingSpot = skinned<ComponentProps<Classic["ClosingSpot"]>>("ClosingSpot");
+
+const ClassicStep = lazy(() => loadClassic().then((m) => ({ default: m.StepSpot })));
+/** Only the classic look has miniatures over the process steps; the others keep their icons. */
+export function StepSpot(props: ComponentProps<Classic["StepSpot"]>) {
+  const skin = useSkin();
+  if (!useHydrated() || skin !== "classic") return null;
+  return (
+    <Suspense fallback={null}>
+      <ClassicStep {...props} />
+    </Suspense>
+  );
+}
 export type { BuilderCommand } from "./scenes";

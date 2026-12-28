@@ -11,39 +11,29 @@ import {
 import type { ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
 import { useFrame, useThree } from "@react-three/fiber";
+import { useQuality } from "@/lib/quality";
 import { useTheme } from "@/lib/theme";
 import { PerspectiveCamera, useTexture, View } from "@react-three/drei";
 import { SpotBox } from "./ripple";
-import { frameFeatured, PORTRAIT, PORTRAIT_RING, portraitRest, scatterSpots, useNearby } from "./shared";
+import { frameFeatured, PORTRAIT, portraitRest, scatterSpots, useNearby } from "./shared";
 import type { Project } from "@/lib/content";
 import {
+  Reflections,
   Studio,
   clamp01,
   easeInOut,
   easeOut,
+  easeOutBack,
   motion,
   palette,
   pinsActive,
   pointer,
   sectionProgress,
 } from './kit';
-import {
-  Blob,
-  Laptop,
-  LOGO_EYE_R,
-  LOGO_EYES,
-  LogoBadge,
-  logoParts,
-  Orbit,
-  Planet,
-  Phone,
-  Pod,
-  Robot,
-  Sphere,
-  Tablet,
-  useReevuScreen,
-  type RobotDrive,
-} from "./pieces";
+import { Laptop, LOGO_EYE_R, LOGO_EYES, logoParts, Orbit, Planet as FarPlanet, Phone, Shade, Tablet, useReevuScreen } from "./pieces";
+import { Bot, type RobotDrive } from "./bot";
+import { cruise, Globe, type Spin } from "./globe";
+import { Cloud, Landmark, LANDMARKS, Rocket, ROAD_LAT, SITE_ANGLE, Sunlight, type LandmarkName } from "./world";
 
 const damp = (from: number, to: number, dt: number, rate = 5) => from + (to - from) * (1 - Math.exp(-dt * rate));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -79,6 +69,21 @@ const tightenMatte = (shader: { fragmentShader: string }) => {
 /** Top of the head in the portrait's own space: the plane spans -3.75..0.75 and the
  *  photo has ~9% of headroom above the hair. */
 const HEAD_TOP = 0.33;
+
+/**
+ * Hanna stands on the planet, between the town and the road: the houses go by behind the
+ * portrait and the robot walks past in front. This far towards the camera, and that much
+ * smaller, so the portrait keeps the size it always had.
+ */
+const STANDS_AT = 1.34;
+const STANDS_SCALE = (9 - STANDS_AT) / 9;
+
+/** The planet in the hero: its radius, and how far below the middle its skyline sits. */
+const HERO_R = 3.7;
+const HERO_SKYLINE = -1.22;
+
+/** The rocket's lap: behind the neck, across the chest, clear of the ground. */
+const LAP = { radius: 1.75, position: [0, -0.78, 0] as [number, number, number], tilt: [-1.36, -0.13, 0] as [number, number, number] };
 
 function Portrait() {
   const texture = useTexture(PORTRAIT, (t) => {
@@ -116,7 +121,10 @@ function HeroScene() {
   const mid = useRef<THREE.Group>(null);
   const front = useRef<THREE.Group>(null);
   const root = useRef<THREE.Group>(null);
-  const pod = useRef<THREE.Group>(null);
+  const globe = useRef<THREE.Group>(null);
+  // Opens with the robotics academy over one shoulder and the salon coming up on the other side.
+  const spin = useRef<Spin>({ angle: SITE_ANGLE.robostars + 0.4, velocity: 0 });
+  const lastScroll = useRef(0);
   const size = useThree((s) => s.size);
   // Highest the top of the head may sit (world y, before the root scale) without covering
   // the "See my work" button. Short phone screens (Safari with its toolbars) need it.
@@ -151,7 +159,6 @@ function HeroScene() {
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 1 / 30);
-    const time = state.clock.elapsedTime;
     const rootScale = Math.min(1, (size.width / size.height) * 0.9 + 0.2);
     // The hero leaves over one viewport of scroll.
     const out = motion.reduced ? 0 : clamp01(window.scrollY / window.innerHeight);
@@ -170,50 +177,65 @@ function HeroScene() {
       if (!g) continue;
       const px = motion.reduced ? 0 : pointer.sx * depth;
       const py = motion.reduced ? 0 : pointer.sy * depth * 0.6;
-      const base = g === mid.current ? portraitY : 0;
+      const base = g === mid.current ? portraitY * STANDS_SCALE : 0;
       g.position.x = damp(g.position.x, px, dt);
       g.position.y = damp(g.position.y, base + py + out * lift - (1 - intro) * lift * 0.4, dt, 8);
-      const s = 1 + out * spread;
+      const s = (1 + out * spread) * (g === mid.current ? STANDS_SCALE : 1);
       g.scale.set(damp(g.scale.x, s, dt, 8), damp(g.scale.y, s, dt, 8), 1);
     }
     if (mid.current && !motion.reduced) mid.current.rotation.y = damp(mid.current.rotation.y, pointer.sx * 0.08, dt);
 
-    // The pod lifts off the horizon behind the portrait and drifts up and out, on a loop.
-    const pd = pod.current;
-    if (pd) {
-      // First lift-off comes a few seconds in, not during the intro.
-      const cycle = motion.reduced ? 0.15 : time < 6 ? 0.99 : ((time - 6) % 22) / 22;
-      const fly = easeInOut(clamp01(cycle / 0.6));
-      pd.position.set(lerp(1.1, 4.8, fly), lerp(-1.25, 1.35, fly) + Math.sin(time * 2) * 0.03, -4.5);
-      pd.rotation.set(0.15, time * 0.6, lerp(0, -0.25, fly));
-      pd.visible = cycle < 0.62;
+    // The planet rises into place on load, rolls on its own, and rolls with the scroll: the
+    // robot on top breaks into a run to keep up.
+    const s = spin.current;
+    const scrolled = motion.reduced ? 0 : window.scrollY - lastScroll.current;
+    lastScroll.current = window.scrollY;
+    cruise(s, 0.055 + THREE.MathUtils.clamp((scrolled / window.innerHeight) * 28, -1.1, 1.1), dt, 5);
+    const g = globe.current;
+    if (g) {
+      const arrive = motion.reduced ? 1 : easeOut(clamp01((state.clock.elapsedTime - 0.25) / 1.7));
+      const top = HERO_SKYLINE / rootScale;
+      g.position.set(motion.reduced ? 0 : pointer.sx * 0.1, top - HERO_R - (1 - arrive) * 2.4 + out * 0.5, 0);
+      g.rotation.x = 0.1 - (motion.reduced ? 0 : pointer.sy * 0.025) + out * 0.12;
     }
-    // The blobs lean in toward the camera as the visitor leaves; the portrait holds its
-    // size so its faded bottom never crosses the edge of the hero's 3D box.
+
     if (root.current) root.current.scale.setScalar(rootScale);
     for (const g of [back.current, front.current]) if (g) g.position.z = damp(g.position.z, out * 1.6, dt, 8);
   });
 
-  // Distilled: one planet per side and the orbit ring. The portrait sits below the
-  // title so the full job title reads; blobs keep clear of the title band and the side cards.
+  const high = useQuality() === "high";
+  // Hanna rises from behind a planet that carries every project on this page.
   return (
     <group ref={root}>
       <group ref={back}>
-        <Planet seed={1} position={[-3.6, -0.55, -2.4]} scale={0.6} color={palette.moss} stripe={palette.sage} ring={palette.sand} tilt={0.35} delay={0.35} />
-        <Planet seed={2} position={[3.7, -0.2, -2.8]} scale={0.7} color={palette.sage} stripe={palette.cream} moon={palette.accent} tilt={-0.3} delay={0.5} />
+        <FarPlanet seed={1} position={[-3.95, 0.05, -3.4]} scale={0.52} color={palette.moss} stripe={palette.sage} ring={palette.sand} tilt={0.35} delay={0.35} />
+        <FarPlanet seed={2} position={[4.35, 0.3, -3.8]} scale={0.5} color={palette.sand} stripe={palette.cream} moon={palette.accent} tilt={-0.3} delay={0.5} />
+        <Suspense fallback={null}>
+          <Cloud variant={0} position={[-3.1, -0.95, -3]} scale={0.95} drift={0.12} />
+          <Cloud variant={1} position={[3.3, -0.85, -2.6]} scale={0.9} drift={0.1} />
+          <Cloud variant={1} position={[-4.9, 1.35, -5]} scale={0.8} drift={0.08} />
+        </Suspense>
       </group>
-      <group ref={mid}>
+      <group ref={mid} position-z={STANDS_AT}>
         <Suspense fallback={null}>
           <Portrait />
         </Suspense>
-        <Orbit {...PORTRAIT_RING} speed={0.35} delay={0.9} />
+        <Orbit {...LAP} speed={0.35} delay={0.9}>
+          <Suspense fallback={null}>
+            {/* nose along the ring, belly to the viewer */}
+            <Rocket scale={0.42} />
+          </Suspense>
+        </Orbit>
       </group>
-      <group ref={pod} scale={0.32}>
-        <Pod />
-      </group>
+      <Suspense fallback={null}>
+        <group ref={globe} scale={HERO_R} position={[0, -9, 0]}>
+          <Globe spin={spin} walkAt={-0.25} walkLat={ROAD_LAT + 0.045} shadows={high} wave={() => 1} gaze={() => ({ x: pointer.sx, y: pointer.sy })} />
+        </group>
+      </Suspense>
       <group ref={front}>
-        {/* near plane, bottom left: weighs against the pitch card on the right */}
-        <Planet seed={3} position={[-2.05, -2.02, 1.2]} scale={0.4} color={palette.sand} stripe={palette.cream} tilt={0.2} delay={0.55} />
+        <Suspense fallback={null}>
+          <Cloud variant={0} position={[-2.75, -2.2, 1.4]} scale={0.62} drift={0.16} />
+        </Suspense>
       </group>
     </group>
   );
@@ -225,13 +247,14 @@ function HeroScene() {
  * The pinned RoboStars showcase, one timeline driven by scroll:
  *   0.00-0.18  the tablet swings from edge-on to face the visitor
  *   0.18-0.85  its screen scrolls the real robostarslb.com top to bottom
+ *   0.04-0.30  the academy grows out of the ground beside it
  *   0.30-0.55  the robot walks in from the right
  *   0.55-1.00  the robot waves; the tablet settles toward the camera
  */
 function FeaturedScene({ spot, screen }: { spot: RefObject<HTMLElement | null>; screen: string }) {
   const tablet = useRef<THREE.Group>(null);
   const robot = useRef<THREE.Group>(null);
-  const orbit = useRef<THREE.Group>(null);
+  const academy = useRef<THREE.Group>(null);
   const drive = useRef<RobotDrive>({ walking: 0, waving: 0 });
   const progress = useRef(0);
   const near = useNearby(spot);
@@ -262,30 +285,38 @@ function FeaturedScene({ spot, screen }: { spot: RefObject<HTMLElement | null>; 
     drive.current.waving = easeOut(span(p, 0.55, 0.65));
     const r = robot.current;
     if (r) {
-      r.position.x = lerp(7.5, 1.15, walk);
-      r.rotation.y = walk < 1 ? -1.2 : damp(r.rotation.y, -0.45, dt, 4);
+      r.position.x = lerp(7.5, 0.18, walk);
+      r.rotation.y = walk < 1 ? -1.2 : damp(r.rotation.y, 0.12, dt, 4);
     }
-    if (orbit.current) orbit.current.scale.setScalar(Math.max(0.001, easeOut(span(p, 0.08, 0.3))));
+    const a = academy.current;
+    if (a) {
+      const grow = span(p, 0.04, 0.3);
+      a.scale.setScalar(Math.max(0.001, easeOutBack(grow) * 1.2));
+      a.rotation.y = -0.42 + (1 - easeOut(grow)) * 2 + pointer.sx * 0.1;
+    }
   });
 
   const scroll = () => easeInOut(span(progress.current, 0.18, 0.85));
 
   return (
     <SpotBox.Provider value={spot}>
-      {/* The client's logo assembles itself as the tablet swings round, then floats top-left. */}
-      <LogoBadge assemble={() => span(progress.current, 0.03, 0.24)} position={[1.3, 0.85, 0.9]} scale={1.05} />
-      <Blob seed={7} position={[2.3, 0.4, -2.4]} scale={0.95} color={palette.sage} />
-      <Blob seed={8} position={[-1.7, -1.5, 0.4]} scale={0.42} color={palette.moss} />
       <group ref={tablet}>
         <Suspense fallback={null}>
           {near && <Tablet src={screen} scroll={scroll} />}
         </Suspense>
       </group>
-      <group ref={orbit}>
-        <Orbit radius={2.02} position={[0, 0.25, 0]} tilt={[1.35, 0, -0.25]} speed={0.2} phase={2} />
-      </group>
-      <group ref={robot} position={[7.5, -1.85, 1]} rotation-y={-1.2} scale={0.56}>
-        <Robot drive={drive} />
+      {/* The camera looks level, so the ground tips towards it: that's what makes it a place. */}
+      <group rotation-x={0.2} position={[0, -1.72, 0]}>
+        <Suspense fallback={null}>
+          <group ref={academy} position={[1.42, 0, -0.35]}>
+            <Landmark name="robostars" shadows />
+          </group>
+          <Shade position={[1.42, -0.1, -0.35]} size={[3.7, 3.4]} opacity={0.42} />
+          <group ref={robot} position={[7.5, -0.05, 1.05]} rotation-y={-1.2} scale={0.36}>
+            <Bot drive={drive} shadows />
+            <Shade position={[0, 0.01, 0.05]} size={[2.1, 1.7]} opacity={0.5} />
+          </group>
+        </Suspense>
       </group>
     </SpotBox.Provider>
   );
@@ -331,11 +362,15 @@ function cardTimeline(card: Element | null, box: Element | null) {
   return { enter: vertical, scroll: clamp01((start - b.top) / (start - end)) };
 }
 
+/** The landmark that stands for each project. */
+const PLACE: Record<string, LandmarkName> = { thebooker: "booker", sms: "cleaning", homeroots: "homeroots", reevu: "reevu" };
+
 /** Rough width x height of each device arrangement at scale 1, for framing. */
 const FOOTPRINT = { tablet: [2.9, 2.0], phones: [3.05, 2.1], phonesTall: [2.5, 2.85], laptop: [4.15, 3.35] } as const;
 
 function DeviceScene({ project, spot }: { project: Project; spot: RefObject<HTMLElement | null> }) {
   const rig = useRef<THREE.Group>(null);
+  const place = useRef<THREE.Group>(null);
   const screenScroll = useRef(0);
   const reevu = useReevuScreen();
   const near = useNearby(spot);
@@ -357,20 +392,41 @@ function DeviceScene({ project, spot }: { project: Project; spot: RefObject<HTML
     // Devices spin in once as they arrive, then idle-sway; hover hands control to the cursor.
     g.rotation.y = damp(g.rotation.y, (hover ? pointer.sx * 0.3 : Math.sin(t * 0.4) * 0.08) - (1 - e) * 2.4, dt, 6);
     g.rotation.x = damp(g.rotation.x, hover ? -pointer.sy * 0.15 : 0, dt);
-    g.position.y = damp(g.position.y, (hover ? 0.18 : 0) - (1 - e) * 1.2, dt);
+    // The devices keep to the top of the pane; the landmark stands under them, bottom left.
+    g.position.y = damp(g.position.y, (hover ? 0.44 : 0.34) - (1 - e) * 1.2, dt);
+    g.position.x = tall ? 0 : 0.42;
     // Frame the device to fill the pane (camera 7, fov 30) without touching its edges.
     const visH = 2 * 7 * Math.tan((15 * Math.PI) / 180);
     const visW = visH * (state.size.width / state.size.height);
     const [fw, fh] = FOOTPRINT[project.device === "phones" && tall ? "phonesTall" : project.device];
-    const fit = Math.min(1.1, (0.86 * visW) / fw, (0.8 * visH) / fh);
+    const fit = Math.min(1.1, (0.86 * visW) / fw, (0.7 * visH) / fh);
     g.scale.setScalar(damp(g.scale.x, (hover ? 1.06 : 1) * lerp(0.6, 1, e) * fit, dt));
+
+    // It pops up out of the card once the devices have landed, then turns with the cursor.
+    const l = place.current;
+    if (l) {
+      const grow = easeOutBack(clamp01((enter - 0.55) / 0.45));
+      const unit = Math.min(visW * 0.22, visH * 0.2);
+      l.scale.setScalar(Math.max(0.001, damp(l.scale.x, grow * unit * (hover ? 1.08 : 1), dt, 9)));
+      // In front of the devices, so nearer the camera, where the pane's edges are closer in.
+      const closer = (7 - 1.1) / 7;
+      l.position.set((-visW / 2) * closer + unit * 1.12, (-visH / 2) * closer + unit * 0.62, 1.1);
+      l.rotation.y = damp(l.rotation.y, (hover ? pointer.sx * 0.5 : Math.sin(t * 0.3) * 0.12) + 0.3 - (1 - e) * 2, dt, 5);
+    }
   });
 
   const scroll = () => screenScroll.current;
   return (
     <SpotBox.Provider value={spot}>
-      <Blob seed={project.id.length * 3} position={[1.6, 1, -2.6]} scale={0.6} color={palette.sage} />
-      <Sphere position={[-1.9, -0.9, -1.6]} scale={0.26} color={palette.sand} />
+      {near && PLACE[project.id] && (
+        <Suspense fallback={null}>
+          {/* tipped towards the camera (x turns after y), so you look down onto its plot */}
+          <group ref={place} scale={0.001} rotation-x={0.2}>
+            <Landmark name={PLACE[project.id]} shadows />
+            <Shade position={[0, -0.09, 0]} size={[3, 2.9]} opacity={0.4} />
+          </group>
+        </Suspense>
+      )}
       <group ref={rig}>
         <Suspense fallback={null}>
           {near && project.device === "phones" && (
@@ -411,191 +467,225 @@ function DeviceScene({ project, spot }: { project: Project; spot: RefObject<HTML
   );
 }
 
-/* --------------------------------------------------------------- closing */
+/* --------------------------------------------------------------- process */
 
-const MOONS = [
-  { seed: 21, color: palette.sage, size: 0.22, from: [-6, 3, -2] },
-  { seed: 22, color: palette.sand, size: 0.16, from: [6, 2.5, 1] },
-  { seed: 23, color: palette.cream, size: 0.14, from: [-5, -3, 2] },
-  { seed: 24, color: palette.moss, size: 0.2, from: [5.5, -2.5, -1] },
-  { seed: 25, color: palette.accent, size: 0.12, from: [0, 4.5, 0] },
-  { seed: 26, color: palette.sage, size: 0.15, from: [-6.5, 0, 1] },
-  { seed: 27, color: palette.cream, size: 0.18, from: [6.5, 0.5, -2] },
-] as const;
+/** One place per step: look, build, launch. */
+const STEP_PLACES: LandmarkName[] = ["observatory", "plot", "launchpad"];
+
+/**
+ * A miniature over each How-I-work step. It grows out of the ground as the thread reaches it, and
+ * the last one lights its engine: shipping is the rocket leaving the pad.
+ */
+function StepScene({ index, at, spot }: { index: number; at: number; spot: RefObject<HTMLElement | null> }) {
+  const place = useRef<THREE.Group>(null);
+  const flame = useRef<THREE.Group>(null);
+  const grown = useRef(0);
+  const height = useRef(0);
+  const ship = index === 2;
+
+  useFrame((state, delta) => {
+    const dt = Math.min(delta, 1 / 30);
+    const section = spot.current?.closest<HTMLElement>("[data-progress]");
+    const p = Number(section?.style.getPropertyValue("--p") || 1);
+    const t = motion.reduced ? 0 : state.clock.elapsedTime;
+    grown.current = motion.reduced ? 1 : damp(grown.current, p > at - 0.12 ? 1 : 0, dt, 4);
+    const g = place.current;
+    if (g) {
+      g.scale.setScalar(Math.max(0.001, easeOutBack(clamp01(grown.current)) * (index === 1 ? 0.96 : 1.12)));
+      g.rotation.y = damp(g.rotation.y, 0.28 + (1 - grown.current) * 2 + (motion.reduced ? 0 : pointer.sx * 0.35), dt, 5);
+    }
+    if (ship) {
+      const target = !motion.reduced && p > 0.86 ? 0.62 + Math.sin(t * 1.4) * 0.07 : 0;
+      height.current = damp(height.current, target, dt, target > height.current ? 1.5 : 2.5);
+      const f = flame.current;
+      if (f) {
+        const on = clamp01(height.current / 0.12);
+        f.visible = on > 0.02;
+        f.position.y = 0.17 + height.current;
+        f.scale.set(on, on * (1 + Math.sin(t * 41) * 0.14 + Math.sin(t * 23) * 0.1), on);
+      }
+    }
+  });
+
+  return (
+    <group rotation-x={0.24} position={[0, -0.98, 0]}>
+      <group ref={place} scale={0.001}>
+        <Landmark name={STEP_PLACES[index]} shadows lift={ship ? () => height.current : undefined} />
+        <Shade position={[0, -0.09, 0]} size={ship || index === 0 ? [2.4, 2.3] : [2.9, 2.8]} opacity={0.42} />
+        {ship && (
+          <group ref={flame} visible={false}>
+            <mesh rotation-x={Math.PI} position={[0, -0.15, 0]}>
+              <coneGeometry args={[0.075, 0.34, 20, 1, true]} />
+              <meshBasicMaterial color="#ffb347" toneMapped={false} transparent opacity={0.92} />
+            </mesh>
+            <mesh rotation-x={Math.PI} position={[0, -0.08, 0]}>
+              <coneGeometry args={[0.042, 0.2, 16, 1, true]} />
+              <meshBasicMaterial color="#fff6dc" toneMapped={false} />
+            </mesh>
+          </group>
+        )}
+      </group>
+    </group>
+  );
+}
+
+/* --------------------------------------------------------------- closing */
 
 /** What the closing robot does when clicked; `n` changes on every poke so the scene notices. */
 type Poke = { n: number; kind: "hop" | "spin" | "sleep" | "wake" };
+type Site = (typeof LANDMARKS)[number];
+
+/** Radians the visitor has dragged since the last frame, and whether they're still holding on. */
+type Drag = { turned: number; held: boolean };
+
+/** Where the closing planet sits in its box, so a drag can be read as a turn of the wheel. */
+type Hub = { x: number; y: number; r: number };
+
+const WALK_AT = -0.2;
+
+/** Reads what the visitor has dragged so far and starts counting again. */
+function takeTurn(d: Drag) {
+  const { turned } = d;
+  d.turned = 0;
+  return turned;
+}
 
 /**
- * The resolve: loose blobs fly in from off-screen and fall into orbit around the planet,
- * and a robot walks in on the right to wave the visitor off. Clicking the robot is an easter egg.
+ * The resolve: the whole planet from the hero, every project round its rim and one plot still
+ * empty. Drag to spin it; the robot on top has to keep up. Clicking the robot is an easter egg.
  */
 function ClosingScene({
   spot,
   pokeRef,
   onPoke,
   bubbleRef,
+  labelRef,
+  onPass,
+  drag,
+  hub,
 }: {
   spot: RefObject<HTMLElement | null>;
   pokeRef: RefObject<Poke>;
   onPoke: () => void;
   bubbleRef: RefObject<HTMLDivElement | null>;
+  labelRef: RefObject<HTMLDivElement | null>;
+  /** Called when a different landmark reaches the top, or none is there. */
+  onPass: (site: Site | null) => void;
+  drag: RefObject<Drag>;
+  hub: RefObject<Hub>;
 }) {
-  const planet = useRef<THREE.Group>(null);
-  const moons = useRef<(THREE.Group | null)[]>([]);
+  const world = useRef<THREE.Group>(null);
+  const spin = useRef<Spin>({ angle: SITE_ANGLE.plot - 0.9, velocity: 0 });
   const gather = useRef(0);
-  const robot = useRef<THREE.Group>(null);
-  const robotDrive = useRef<RobotDrive>({
-    walking: 0,
-    waving: 0,
-    lookX: 0,
-    lookY: 0,
-    sleep: 0,
-  });
-  // The click reaction plays on an inner group, so it never fights the walk-in.
+  const passing = useRef<Site | null>(null);
+  const strolling = useRef(1);
+  // The click reaction plays on an inner group, so it never fights the walk.
   const hop = useRef<THREE.Group>(null);
-  const reaction = useRef({
-    seen: 0,
-    kind: 'hop' as Poke['kind'],
-    start: -10,
-    asleep: false,
-  });
-  const head = useMemo(() => new THREE.Vector3(), []);
+  const reaction = useRef({ seen: 0, kind: "hop" as Poke["kind"], start: -10, asleep: false });
+  const point = useMemo(() => new THREE.Vector3(), []);
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 1 / 30);
-    // Half the visible width at the planet's depth: keeps the robot on narrow screens.
-    const halfW =
-      9 *
-      Math.tan((15 * Math.PI) / 180) *
-      (state.size.width / state.size.height);
-    const section = spot.current?.closest('section') ?? null;
-    let target = 1;
-    if (!motion.reduced && section) {
-      const r = section.getBoundingClientRect();
-      target = clamp01((window.innerHeight - r.top) / (r.height * 0.85));
-    }
+    const now = state.clock.elapsedTime;
+    const halfH = 9 * Math.tan(Math.PI / 12);
+    const halfW = halfH * (state.size.width / state.size.height);
+    const radius = Math.min(1.55, halfW / 1.32);
+    const box = spot.current?.getBoundingClientRect();
+
+    const target = motion.reduced || !box ? 1 : clamp01((window.innerHeight - box.top) / (box.height * 0.75));
     gather.current = damp(gather.current, target, dt, 4);
-    const g = easeInOut(gather.current);
-    const t = motion.reduced ? 0 : state.clock.elapsedTime;
-    if (planet.current) {
-      planet.current.rotation.y = t * 0.15;
-      planet.current.position.x = damp(
-        planet.current.position.x,
-        motion.reduced ? 0 : pointer.sx * 0.2,
-        dt,
-      );
+    const e = easeOut(gather.current);
+
+    const re = reaction.current;
+    if (pokeRef.current.n !== re.seen) {
+      re.seen = pokeRef.current.n;
+      re.kind = pokeRef.current.kind;
+      re.start = now;
+      if (re.kind === "sleep") re.asleep = true;
+      if (re.kind === "wake") re.asleep = false;
     }
-    // Walks in once the planet has mostly gathered, turns to the visitor and waves.
-    const r = robot.current;
-    if (r) {
-      const walk = motion.reduced ? 1 : clamp01((gather.current - 0.45) / 0.45);
-      const d = robotDrive.current;
-      const re = reaction.current;
-      if (pokeRef.current.n !== re.seen) {
-        re.seen = pokeRef.current.n;
-        re.kind = pokeRef.current.kind;
-        re.start = state.clock.elapsedTime;
-        if (re.kind === 'sleep') re.asleep = true;
-        if (re.kind === 'wake') re.asleep = false;
-      }
-      d.walking = walk > 0 && walk < 1 ? 1 : 0;
-      d.waving = damp(d.waving, walk >= 1 && !re.asleep ? 1 : 0, dt, 4);
-      d.sleep = damp(d.sleep ?? 0, re.asleep ? 1 : 0, dt, 3);
-      d.lookX = pointer.sx * 0.6;
-      d.lookY = pointer.sy * 0.4;
-      r.position.x = lerp(
-        halfW + 1.5,
-        // 1.3 in from the edge leaves room for the waving arm on narrow screens.
-        Math.min(3.1, halfW - 1.3),
-        easeOut(walk),
-      );
-      r.rotation.y = walk < 1 ? -1.2 : damp(r.rotation.y, -0.4, dt, 4);
 
-      // Hop on a click; the fifth click is a full spin; waking up is a startled hop.
-      const h = hop.current;
-      if (h) {
-        const u =
-          (state.clock.elapsedTime - re.start) /
-          (re.kind === 'spin' ? 0.9 : 0.45);
-        const active =
-          !motion.reduced && u >= 0 && u < 1 && re.kind !== 'sleep';
-        h.position.y = active
-          ? Math.sin(Math.PI * u) * (re.kind === 'spin' ? 0.9 : 0.5)
-          : 0;
-        h.rotation.y =
-          active && re.kind === 'spin' ? easeInOut(u) * Math.PI * 2 : 0;
+    // Held: the wheel follows the hand. Let go: it keeps its momentum, then settles to a stroll
+    // that stops every so often for a wave.
+    const s = spin.current;
+    const d = drag.current;
+    if (d.held) {
+      s.velocity = damp(s.velocity, THREE.MathUtils.clamp(takeTurn(d) / dt, -9, 9), dt, 24);
+    } else {
+      strolling.current = re.asleep || now % 15 > 10.5 || now - re.start < 2.6 ? 0 : 1;
+      cruise(s, strolling.current * 0.075 + (1 - e) * 1.6, dt, Math.abs(s.velocity) > 0.3 ? 1.3 : 3);
+    }
 
-        // Pin the speech bubble just above the robot's head.
-        const b = bubbleRef.current;
-        const box = spot.current?.getBoundingClientRect();
-        if (b && box) {
-          h.localToWorld(head.set(0, 3.1, 0)).project(state.camera);
-          b.style.transform = `translate(${((head.x + 1) / 2) * box.width}px, ${((1 - head.y) / 2) * box.height}px)`;
+    const g = world.current;
+    if (g) {
+      g.scale.setScalar(Math.max(0.001, radius * lerp(0.62, 1, e)));
+      g.position.set(motion.reduced ? 0 : pointer.sx * 0.06, -0.42 - (1 - e) * 1.4, 0);
+      g.rotation.x = 0.13 - (motion.reduced ? 0 : pointer.sy * 0.05);
+      g.updateWorldMatrix(true, false);
+    }
+    const toBox = (v: THREE.Vector3) => {
+      v.project(state.camera);
+      return [((v.x + 1) / 2) * (box?.width ?? 0), ((1 - v.y) / 2) * (box?.height ?? 0)] as const;
+    };
+    if (g && box) {
+      const [cx, cy] = toBox(g.localToWorld(point.set(0, 0, 0)));
+      const [, ty] = toBox(g.localToWorld(point.set(0, 1, 0)));
+      Object.assign(hub.current, { x: box.left + cx, y: box.top + cy, r: cy - ty });
+
+      // Whichever landmark is at the top gets its name up, like a station going by.
+      let near: Site | null = null;
+      for (const site of LANDMARKS) {
+        const a = Math.atan2(Math.sin(SITE_ANGLE[site] - s.angle), Math.cos(SITE_ANGLE[site] - s.angle));
+        if (Math.abs(a) < 0.34) {
+          near = site;
+          const [x, y] = toBox(g.localToWorld(point.set(Math.sin(a) * 1.33, Math.cos(a) * 1.33, 0)));
+          if (labelRef.current) labelRef.current.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
         }
       }
+      if (e < 0.9) near = null;
+      if (near !== passing.current) {
+        passing.current = near;
+        onPass(near);
+      }
     }
-    MOONS.forEach((m, i) => {
-      const moon = moons.current[i];
-      if (!moon) return;
-      const a = (i / MOONS.length) * Math.PI * 2 + t * 0.35 * g;
-      const radius = 2.1 + (i % 3) * 0.3;
-      // A tilted orbital plane, like the chrome rings.
-      const ox = Math.cos(a) * radius,
-        oz = Math.sin(a) * radius;
-      const oy = oz * 0.28;
-      moon.position.set(
-        lerp(m.from[0], ox, g),
-        lerp(m.from[1], oy, g),
-        lerp(m.from[2], oz * 0.6, g),
-      );
-      moon.scale.setScalar(
-        Math.max(0.001, easeOut(clamp01(gather.current * 1.4))),
-      );
-    });
+
+    // Hop on a click; the fifth click is a full spin; waking up is a startled hop.
+    const h = hop.current;
+    if (h && box) {
+      const u = (now - re.start) / (re.kind === "spin" ? 0.9 : 0.45);
+      const active = !motion.reduced && u >= 0 && u < 1 && re.kind !== "sleep";
+      h.position.y = active ? Math.sin(Math.PI * u) * (re.kind === "spin" ? 1.6 : 0.9) : 0;
+      h.rotation.y = active && re.kind === "spin" ? easeInOut(u) * Math.PI * 2 : 0;
+      if (bubbleRef.current) {
+        const [x, y] = toBox(h.localToWorld(point.set(0, 3.3, 0)));
+        bubbleRef.current.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+      }
+    }
   });
 
   return (
-    <>
-      <group ref={planet}>
-        <Blob
-          seed={11}
-          position={[0, 0, 0]}
-          scale={1.1}
-          color={palette.moss}
-          amount={0.1}
-          speed={0.5}
+    <Suspense fallback={null}>
+      <Cloud variant={0} position={[-3.6, 1.1, -2.6]} scale={0.8} drift={0.1} />
+      <Cloud variant={1} position={[3.7, 0.5, -2.2]} scale={0.85} drift={0.12} />
+      <Cloud variant={1} position={[-3.2, -1.35, 0.4]} scale={0.6} drift={0.14} />
+      <group ref={world} scale={0.001}>
+        <Globe
+          spin={spin}
+          walkAt={WALK_AT}
+          shadows
+          wave={() => 1}
+          gaze={() => ({ x: pointer.sx, y: pointer.sy })}
+          botRef={hop}
+          onBotClick={onPoke}
+          sleeping={() => reaction.current.asleep}
         />
-        <Orbit radius={1.85} tilt={[1.3, 0, 0.25]} speed={0.3} />
+        <Orbit radius={1.62} tilt={[1.28, 0.1, 0.3]} speed={-0.28} delay={undefined}>
+          <group rotation-z={Math.PI}>
+            <Rocket scale={0.3} />
+          </group>
+        </Orbit>
       </group>
-      <group
-        ref={robot}
-        position={[8, -1.5, 0.6]}
-        rotation-y={-1.2}
-        scale={0.5}>
-        <group
-          ref={hop}
-          onClick={(e) => {
-            e.stopPropagation();
-            onPoke();
-          }}
-          onPointerOver={() => void (document.body.style.cursor = 'pointer')}
-          onPointerOut={() => void (document.body.style.cursor = '')}>
-          <Robot drive={robotDrive} />
-        </group>
-      </group>
-      {MOONS.map((m, i) => (
-        <group key={m.seed} ref={(el) => void (moons.current[i] = el)}>
-          <Blob
-            seed={m.seed}
-            position={[0, 0, 0]}
-            scale={m.size}
-            color={m.color}
-            amount={0.18}
-          />
-        </group>
-      ))}
-    </>
+    </Suspense>
   );
 }
 
@@ -865,8 +955,11 @@ function Spot({
   children,
   spotRef,
   interactive = false,
+  sun,
 }: {
   className: string;
+  /** Lit by the planet's sun, its shadows covering this half-width. Without it: the studio. */
+  sun?: number;
   camera?: number;
   fov?: number;
   children: React.ReactNode;
@@ -881,7 +974,14 @@ function Spot({
     <div ref={spotRef} className={`${interactive ? "" : "pointer-events-none"} ${className}`} aria-hidden>
       <View className="absolute inset-0">
         <PerspectiveCamera makeDefault position={[0, 0, camera]} fov={fov} />
-        <Studio />
+        {sun ? (
+          <>
+            <Reflections intensity={0.75} />
+            <Sunlight shadows reach={sun} />
+          </>
+        ) : (
+          <Studio />
+        )}
         {children}
       </View>
     </div>
@@ -890,7 +990,7 @@ function Spot({
 
 export function HeroSpot({ className }: { className: string }) {
   return (
-    <Spot className={className} camera={9}>
+    <Spot className={className} camera={9} sun={3.6}>
       <HeroScene />
     </Spot>
   );
@@ -899,7 +999,7 @@ export function HeroSpot({ className }: { className: string }) {
 export function FeaturedSpot({ className, screen }: { className: string; screen: string }) {
   const ref = useRef<HTMLDivElement>(null);
   return (
-    <Spot className={className} spotRef={ref}>
+    <Spot className={className} spotRef={ref} sun={3.4}>
       <FeaturedScene spot={ref} screen={screen} />
     </Spot>
   );
@@ -908,8 +1008,17 @@ export function FeaturedSpot({ className, screen }: { className: string; screen:
 export function DeviceSpot({ className, project }: { className: string; project: Project }) {
   const ref = useRef<HTMLDivElement>(null);
   return (
-    <Spot className={className} camera={7} spotRef={ref}>
+    <Spot className={className} camera={7} spotRef={ref} sun={3}>
       <DeviceScene project={project} spot={ref} />
+    </Spot>
+  );
+}
+
+export function StepSpot({ className, index, at }: { className: string; index: number; at: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+  return (
+    <Spot className={className} camera={5.7} spotRef={ref} sun={2}>
+      <StepScene index={index} at={at} spot={ref} />
     </Spot>
   );
 }
@@ -935,21 +1044,67 @@ export function BuilderSpot({
 const ROBOT_LINES = [
   'Beep boop. Hi!',
   "I'm a robot, not a button.",
-  "Careful, I'm mostly chrome.",
+  "It's a small planet, but it ships.",
   "Hire Hanna and I'm included.",
   'Psst: try the build-a-bot game up there.',
-  'Still here. Still waving.',
+  'Drag the planet. I can keep up.',
 ];
+
+/** Name plates for the closing planet. */
+const SITES: Record<Site, [string, string]> = {
+  robostars: ["RoboStars", "Robotics academy"],
+  booker: ["TheBooker", "Booking platform"],
+  cleaning: ["SMS Cleaning", "Service company"],
+  homeroots: ["HomeRoots", "Interior design"],
+  reevu: ["Reevu", "Restaurant reviews"],
+  plot: ["Empty plot", "Room for your project"],
+};
 
 export function ClosingSpot({ className }: { className: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const bubble = useRef<HTMLDivElement>(null);
   const poke = useRef<Poke>({ n: 0, kind: 'hop' });
+  const label = useRef<HTMLDivElement>(null);
+  const drag = useRef<Drag>({ turned: 0, held: false });
+  const hub = useRef<Hub>({ x: 0, y: 0, r: 1 });
+  const grab = useRef<{ id: number; x: number; y: number; live: boolean; rim: boolean } | null>(null);
+  const [site, setSite] = useState<Site | null>(null);
   const clicks = useRef(0);
   const hide = useRef<number>(undefined);
   const [line, setLine] = useState<string | null>(null);
 
   useEffect(() => () => window.clearTimeout(hide.current), []);
+
+  // Drag to spin. Touch only claims sideways swipes (touch-action below), so the page still scrolls.
+  const onDown = (e: React.PointerEvent) => {
+    const { x, y, r } = hub.current;
+    const reach = Math.hypot(e.clientX - x, e.clientY - y);
+    if (e.button !== 0 || reach > r * 1.45) return;
+    grab.current = { id: e.pointerId, x: e.clientX, y: e.clientY, live: false, rim: reach > r * 0.7 };
+  };
+  const onMove = (e: React.PointerEvent) => {
+    const g = grab.current;
+    if (!g || g.id !== e.pointerId) return;
+    if (!g.live) {
+      // A few pixels of slack, so a click on the robot stays a click.
+      if (Math.hypot(e.clientX - g.x, e.clientY - g.y) < 6) return;
+      g.live = drag.current.held = true;
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
+    const { x, y, r } = hub.current;
+    // Held by the rim it turns like a wheel, by the angle swept round the hub. Held by the middle
+    // there's nothing to sweep, so it rolls along with the hand.
+    const ax = g.x - x, ay = g.y - y, bx = e.clientX - x, by = e.clientY - y;
+    const reach = Math.max(r * 0.6, Math.hypot(ax, ay));
+    drag.current.turned -= g.rim ? (ax * (by - ay) - ay * (bx - ax)) / (reach * reach) : (bx - ax) / r;
+    g.x = e.clientX;
+    g.y = e.clientY;
+  };
+  const onUp = (e: React.PointerEvent) => {
+    if (grab.current?.id !== e.pointerId) return;
+    grab.current = null;
+    drag.current.held = false;
+  };
 
   const onPoke = () => {
     const asleep = poke.current.kind === 'sleep';
@@ -984,15 +1139,33 @@ export function ClosingSpot({ className }: { className: string }) {
     // z-[35]: above the shared canvas (z-30) so the bubble isn't hidden behind the planet,
     // below the fixed header (z-40). overflow-x-clip: before the robot walks in, the bubble's
     // anchor sits off-screen right and would otherwise widen the page on phones.
-    <div className={`${className} z-[35] overflow-x-clip`}>
-      <Spot className='absolute inset-0' camera={9} spotRef={ref} interactive>
+    <div
+      className={`${className} planet-stage z-[35] overflow-x-clip`}
+      onPointerDown={onDown}
+      onPointerMove={onMove}
+      onPointerUp={onUp}
+      onPointerCancel={onUp}>
+      <Spot className='absolute inset-0' camera={9} spotRef={ref} interactive sun={2.6}>
         <ClosingScene
           spot={ref}
           pokeRef={poke}
           onPoke={onPoke}
           bubbleRef={bubble}
+          labelRef={label}
+          onPass={setSite}
+          drag={drag}
+          hub={hub}
         />
       </Spot>
+      {/* The name of whatever is passing the top. Everything in it is also in Selected works. */}
+      <div ref={label} aria-hidden className='pointer-events-none absolute left-0 top-0'>
+        {site && !line && (
+          <div key={site} className='site-label'>
+            <strong>{SITES[site][0]}</strong>
+            {SITES[site][1]}
+          </div>
+        )}
+      </div>
       {/* Positioned each frame by the scene; the inner box sits up and to the left of the head. */}
       <div
         ref={bubble}
