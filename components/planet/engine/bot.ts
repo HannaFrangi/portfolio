@@ -1,7 +1,7 @@
 import * as THREE from "three";
 
 export type BotLook = { shell: THREE.Material; glass: THREE.Material; bulb: THREE.Material; eyes: THREE.Material };
-export type Pose = { stride: number; walking: number; waving: number; lookX?: number };
+export type Pose = { stride: number; walking: number; waving: number; lookX?: number; hop?: { high: number; speed: number; flip: number } };
 
 /**
  * The robot, as one moving figure: the visitor's own, and the ones inside the rooms. About 3 tall,
@@ -9,6 +9,9 @@ export type Pose = { stride: number; walking: number; waving: number; lookX?: nu
  */
 export class Bot {
   group = new THREE.Group();
+  private pivot = new THREE.Group();
+  private airborne = false;
+  private squash = 0;
   private joint: Record<"body" | "head" | "arm_l" | "arm_r" | "leg_l" | "leg_r", THREE.Object3D>;
   private rest: { head: number; arm: number };
   private eyes: THREE.Group;
@@ -40,10 +43,11 @@ export class Bot {
     this.eyes.position.set(0, 0.4, 0.489);
     this.happy.position.copy(this.eyes.position);
     this.joint.head.add(this.eyes, this.happy);
-    this.group.add(body);
+    this.pivot.add(body);
+    this.group.add(this.pivot);
   }
 
-  update(t: number, dt: number, { stride, walking, waving, lookX = 0 }: Pose) {
+  update(t: number, dt: number, { stride, walking, waving, lookX = 0, hop }: Pose) {
     const j = this.joint, step = Math.sin(stride) * walking;
     const bob = Math.abs(Math.cos(stride)) * 0.1 * walking + Math.sin(t * 1.7) * 0.014 * (1 - walking);
     const sway = Math.sin(stride) * 0.05 * walking;
@@ -55,6 +59,22 @@ export class Bot {
     j.arm_l.position.y = j.arm_r.position.y = this.rest.arm + bob;
     j.arm_l.rotation.set(-step * 0.8, 0, -0.16 - Math.sin(t * 1.7) * 0.03);
     j.arm_r.rotation.set(step * 0.8 * (1 - waving), 0, 0.16 + waving * (2.35 + Math.sin(t * 7) * 0.32));
+    // -- in the air: arms up, knees in, and right round on the second jump; a squash on landing
+    const up = hop && hop.high > 0 ? Math.min(1, hop.high * 3) : 0;
+    if (up) {
+      j.leg_l.rotation.x = -0.5 * up;
+      j.leg_r.rotation.x = 0.35 * up;
+      j.arm_l.rotation.set(0, 0, -0.16 - up * 1.9);
+      j.arm_r.rotation.set(0, 0, 0.16 + up * 1.9);
+    }
+    if (this.airborne && !up) this.squash = 1;
+    this.airborne = up > 0;
+    this.squash *= Math.exp(-dt * 9);
+    const stretch = up ? 1 + Math.min(0.09, Math.abs(hop!.speed) * 0.02) : 1 - this.squash * 0.2;
+    const spin = hop ? hop.flip * hop.flip * (3 - 2 * hop.flip) * Math.PI * 2 : 0, middle = 1.3;
+    this.pivot.scale.set(1 + (1 - stretch) * 0.6, stretch, 1 + (1 - stretch) * 0.6);
+    this.pivot.rotation.x = spin;
+    this.pivot.position.set(0, middle - Math.cos(spin) * middle, -Math.sin(spin) * middle);
     const k = 1 - Math.exp(-dt * 7), idle = Math.sin(t * 0.7) * 0.3 * (1 - walking);
     j.head.rotation.y += (lookX + idle - j.head.rotation.y) * k;
     j.head.rotation.z = -sway + waving * 0.1;

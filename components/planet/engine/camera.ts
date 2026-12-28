@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { angle, clamp, dot, step, type V3 } from "@/lib/planet/ground";
 import { PLACES } from "@/lib/planet/places";
-import { flat, floor, local, turned, type Walker } from "@/lib/planet/walk";
+import { flat, local, turned } from "@/lib/planet/land";
+import { floor, type Walker } from "@/lib/planet/walk";
 
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (2 - 2 * t) ** 3 / 2);
 const SWOOP = 3.4; // seconds from space down to the road
@@ -32,6 +33,8 @@ export class Follow {
   tilt = 0;
   /** 0 on the ground, 1 while something is carrying the walker through the air. */
   aloft = 0;
+  /** How high the walker has jumped. The camera only goes some of the way. */
+  hop = 0;
   private landing = false;
   private near = 0.17;
   private high = 0;
@@ -75,7 +78,7 @@ export class Follow {
     const { aloft } = this, reach = this.reach * (1 + aloft * 1.15);
     while (free < reach && (aloft > 0.5 || !walled(step(w.d, back, free + 0.012)))) free += 0.012;
     this.near += (Math.min(free, reach) - this.near) * (1 - Math.exp(-dt * (free < this.near && !aloft ? 14 : 3)));
-    const ground = floor(w.d) * (1 - aloft) + HIGH * aloft;
+    const ground = floor(w.d) * (1 - aloft) + HIGH * aloft + this.hop * 0.4;
     this.high += (ground - this.high) * (1 - Math.exp(-dt * 8));
     this.lifted += (this.lift - this.lifted) * (1 - Math.exp(-dt * 1.6));
     let d = step(w.d, back, this.near);

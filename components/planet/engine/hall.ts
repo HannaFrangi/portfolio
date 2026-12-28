@@ -419,11 +419,11 @@ export class Hall {
     const v: Visitor = visit.visitor, { reduced } = this.kit;
     this.walking += ((v.speed > 0.2 ? 1 : 0) - this.walking) * (1 - Math.exp(-dt * 10));
     const { group } = this.bot;
-    group.position.set(v.x, 0.03, v.z);
+    group.position.set(v.x, 0.03 + visit.hop.high * 1.15, v.z);
     group.rotation.y = Math.PI - v.face;
     const stop = this.plan.stops.find((s) => s.id === visit.view.stop);
     const lookX = stop && this.walking < 0.5 ? clamp(-turnBetween(v.face, Math.atan2(stop.look[0] - v.x, -(stop.look[1] - v.z))), -0.9, 0.9) : 0;
-    this.bot.update(t, dt, { stride: v.stride * 5, walking: this.walking, waving: 0, lookX });
+    this.bot.update(t, dt, { stride: v.stride * 5, walking: this.walking, waving: 0, lookX, hop: visit.hop });
     this.shades[0].position.set(v.x, 0.05, v.z);
     for (const o of this.others) {
       const near = Math.hypot(o.x - v.x, o.z - v.z);

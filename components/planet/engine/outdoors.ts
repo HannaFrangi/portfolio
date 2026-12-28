@@ -1,19 +1,21 @@
 import * as THREE from "three";
-import { angle, cross, height, smooth, step, towards, unit, type V3 } from "@/lib/planet/ground";
+import { angle, cross, smooth, step, towards, unit, type V3 } from "@/lib/planet/ground";
 import { PLACES, placeOf, type PlaceId } from "@/lib/planet/places";
 import type { Stroll } from "@/lib/planet/stroll";
-import { TREES, floor, open } from "@/lib/planet/walk";
+import { floor } from "@/lib/planet/walk";
 import { Bot, type BotLook } from "./bot";
 import { Follow } from "./camera";
-import { Crowd, Flowers, LAMPS, Particles, Robots, buildGrass, buildGround, meshNamed, plain, stand, v, type Assets } from "./parts";
-import { airMaterial, paintMaterial, paneMaterial, planetLit, shared, skyMaterial, spaceMaterial, treeMaterial, waterMaterial } from "./shade";
+import { Flowers, Particles, Robots, buildGrass, buildGround, stand, v, type Assets } from "./parts";
+import { airMaterial, paintMaterial, paneMaterial, planetLit, shared, skyMaterial, spaceMaterial, waterMaterial } from "./shade";
+import { Garden, lake } from "./garden";
+import { Life } from "./life";
 import { Saucer } from "./saucer";
 import { Heavens } from "./sky";
 import { stars } from "./stars";
 
 const DAY = 300; // seconds
 export const BOT = 0.0145;
-const TREE = 0.115;
+const TALL = 0.036; // the robot, in the planet's own size
 
 export type Tag = { id: PlaceId; el: HTMLElement };
 
@@ -33,6 +35,8 @@ export class Outdoors {
   private robots: Robots;
   private bot: Bot;
   private stars: ReturnType<typeof stars>;
+  private garden: Garden;
+  private life: Life;
   private heavens: Heavens;
   private saucer: Saucer;
   private lifted = new Map<number, number>();
@@ -44,6 +48,7 @@ export class Outdoors {
   private launched: number | null = null;
   private lastPuff = 0;
   private walking = 0;
+  private hopped = false;
   private m = new THREE.Matrix4();
   private raycaster = new THREE.Raycaster();
   private p = new THREE.Vector3();
@@ -73,34 +78,16 @@ export class Outdoors {
     this.stars = stars(low ? 1100 : 2600);
     scene.add(space, this.stars, this.sky, this.air, buildGround(low));
 
-    const water = new THREE.Mesh(plain(meshNamed(assets.world, "water")!), waterMaterial());
+    const water = new THREE.Mesh(lake(low), waterMaterial());
     water.renderOrder = 2;
     scene.add(water);
-    this.grass = buildGrass(low ? 11000 : 46000);
+    this.grass = buildGrass(low ? 24000 : 125000);
     for (const g of this.grass) scene.add(g.mesh);
     this.addBuildings(assets);
 
-    // -- things that come in crowds
-    const prop = (name: string) => plain(meshNamed(assets.props, `prop_${name}`)!);
-    const leaves = treeMaterial(assets.paint, !reduced), paint = paintMaterial(assets.paint, assets.paintNight);
-    const trees = ["tree_round", "tree_cone", "tree_tall"].map((n) => new Crowd(prop(n), leaves, TREES.length, true));
-    trees.forEach((c) => c.begin());
-    for (const t of TREES) trees[t.kind].add(stand(this.m, t.d, null, TREE * t.size, height(t.d) - 0.002, t.turn));
-    const lamps = [new Crowd(prop("lamp"), paint, LAMPS.length, true), new Crowd(prop("lamp_glow"), paneMaterial(), LAMPS.length)];
-    lamps.forEach((c) => c.begin());
-    for (const d of LAMPS) lamps.forEach((c) => c.add(stand(this.m, d, [0, 0, 1], 0.115, height(d) - 0.002)));
-    const rocks = new Crowd(prop("rock"), planetLit(new THREE.MeshLambertMaterial({ color: "#8b7d74" })), 70, true);
-    rocks.begin();
-    for (let i = 0; i < 600; i++) {
-      const y = 1 - (2 * (i + 0.5)) / 600, r = Math.sqrt(1 - y * y), a = i * 2.399963 * 7.3;
-      const d: V3 = [Math.cos(a) * r, y, Math.sin(a) * r];
-      if ((i * 7919) % 5 > 1 || !open(d, 0.02) || TREES.some((t) => angle(t.d, d) < 0.04)) continue;
-      rocks.add(stand(this.m, d, null, 0.03 + ((i * 31) % 17) / 260, height(d) - 0.003, i));
-    }
-    for (const c of [...trees, ...lamps, rocks]) {
-      c.end();
-      scene.add(c.mesh);
-    }
+    this.garden = new Garden(assets, opts);
+    this.life = new Life(opts);
+    scene.add(this.garden.group, this.life.group);
 
     const parts: Record<string, THREE.Material> = { shell: look.shell, glass: look.glass, eyes: look.eyes, bulb: look.bulb };
     this.robots = new Robots(assets.robotLite, (k) => parts[k] ?? look.shell, 12, true);
@@ -116,7 +103,7 @@ export class Outdoors {
     const root = world.getObjectByName("planet") ?? world;
     const bubble = planetLit(new THREE.MeshPhongMaterial({ color: "#dff5ff", specular: "#ffffff", shininess: 120, transparent: true, opacity: 0.45, depthWrite: false }));
     const solid = paintMaterial(paint, paintNight), pane = paneMaterial();
-    for (const name of [...PLACES.map((p) => p.node), "at_dish", "rail", "car_0", "car_1", "car_2", "boat"]) {
+    for (const name of [...PLACES.map((p) => p.node), "at_dish", "car_0", "car_1", "car_2", "boat"]) {
       const node = root.getObjectByName(name)?.clone(true);
       if (!node) continue;
       node.traverse((o) => {
@@ -145,9 +132,11 @@ export class Outdoors {
   // ---------------------------------------------------------------- pointing
 
   /** What a tap here means: a place to walk to, or a neighbour to greet. */
-  pick(x: number, y: number): { place: PlaceId } | { ground: V3 } | { neighbour: number } | { saucer: V3 } | null {
+  pick(x: number, y: number): { place: PlaceId } | { ground: V3 } | { neighbour: number } | { saucer: V3 } | { self: true } | null {
     const { raycaster: ray, p } = this;
     ray.setFromCamera(new THREE.Vector2(x, y), this.follow.camera);
+    const w = this.visit.walker;
+    if (!this.visit.ride && ray.ray.intersectSphere(new THREE.Sphere(v(w.d).multiplyScalar(1 + floor(w.d) + TALL * 0.5), TALL * 0.5), p)) return { self: true };
     let best: PlaceId | null = null, near = Infinity;
     for (const o of PLACES) {
       const hit = ray.ray.intersectSphere(new THREE.Sphere(v(o.d).multiplyScalar(1.07), 0.105), p);
@@ -188,12 +177,14 @@ export class Outdoors {
     this.follow.resize(w, h);
     const px = (h * ratio) / (2 * Math.tan((50 * Math.PI) / 360));
     for (const q of [this.dust, this.light]) (q.points.material as THREE.ShaderMaterial).uniforms.uScale.value = px;
+    this.life.resize(px);
   }
 
   update(dt: number) {
     const { visit, follow, m } = this;
     const w = visit.walker, still = this.opts.reduced;
-    const t = (shared.uTime.value += dt);
+    const t = (shared.uTime.value += dt), hop = visit.hop.high * TALL;
+    follow.hop = hop;
     follow.update(w, t, dt);
     const cam = follow.camera.position, up = cam.length() - 1;
 
@@ -220,15 +211,20 @@ export class Outdoors {
     this.air.visible = inside < 0.999;
     for (const g of this.grass) g.mesh.visible = up < 1.4 && angle(g.d, w.d) < 0.86;
 
+    this.garden.update(cam);
+    this.life.update(t, dt, w.d, up, this.dust);
+
     // -- the visitor
     const { ride } = visit;
     this.saucer.update(t, dt, visit, follow, this.light);
     this.walking += ((w.speed > 0.01 && !ride ? 1 : 0) - this.walking) * (1 - Math.exp(-dt * 10));
     const wave = visit.view.started && !ride ? 0 : 1;
-    if (!this.saucer.passenger(this.bot.group.matrix, visit, t, BOT)) stand(this.bot.group.matrix, w.d, w.face, BOT, floor(w.d));
+    if (!this.saucer.passenger(this.bot.group.matrix, visit, t, BOT)) stand(this.bot.group.matrix, w.d, w.face, BOT, floor(w.d) + hop);
+    if (this.hopped && !hop) this.dust.burst(shared.uWalker.value, 9, { color: ["#e8dcc0", "#cdbba0"], out: 0.012, wide: 0.05, size: 0.012, grow: 1.8, life: 0.6, alpha: 0.4 });
+    this.hopped = hop > 0;
     this.bot.group.matrixWorldNeedsUpdate = true;
-    this.bot.update(t, dt, { stride: w.stride * 120, walking: this.walking, waving: wave });
-    if (!ride && angle(w.d, this.lastFlower) > 0.013) {
+    this.bot.update(t, dt, { stride: w.stride * 120, walking: this.walking, waving: wave, hop: ride ? undefined : visit.hop });
+    if (!ride && !hop && angle(w.d, this.lastFlower) > 0.013) {
       this.lastFlower = w.d;
       const side = unit(cross(w.d, w.face));
       for (const s of [-1, 1]) this.flowers.add(step(w.d, [side[0] * s, side[1] * s, side[2] * s], 0.014 + Math.random() * 0.03), t);

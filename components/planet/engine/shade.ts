@@ -11,7 +11,28 @@ export const shared = {
   uTime: { value: 0 },
   /** Where the visitor's robot is. It carries a lantern, and the grass bends round it. */
   uWalker: { value: new THREE.Vector3(0, 9, 0) },
+  uNoise: { value: noiseTable() },
 };
+
+const HASH = "float h31(vec3 p) { p = fract(p * 0.3183099 + vec3(0.11, 0.17, 0.13)); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }";
+/** Random numbers in a block of 32 a side, for the shaders to blend between: one look-up instead of eight sums. */
+function noiseTable() {
+  const n = 32, data = new Uint8Array(n ** 3), part = (x: number) => x - Math.floor(x);
+  // From -16 to 15 on each axis, wrapped: the same numbers HASH gives.
+  const at = (i: number, add: number) => part((i < n / 2 ? i : i - n) * 0.3183099 + add) * 17;
+  for (let z = 0; z < n; z++)
+    for (let y = 0; y < n; y++)
+      for (let x = 0; x < n; x++) {
+        const a = at(x, 0.11), b = at(y, 0.17), c = at(z, 0.13);
+        data[x + n * (y + n * z)] = Math.round(part(a * b * c * (a + b + c)) * 255);
+      }
+  const table = new THREE.Data3DTexture(data, n, n, n);
+  table.format = THREE.RedFormat;
+  table.minFilter = table.magFilter = THREE.LinearFilter;
+  table.wrapS = table.wrapT = table.wrapR = THREE.RepeatWrapping;
+  table.needsUpdate = true;
+  return table;
+}
 
 const lin = (hex: string, k = 1) => {
   const c = new THREE.Color(hex);
@@ -29,10 +50,15 @@ const VERTEX_END = `
 const FRAGMENT_PARS = "varying vec3 vWorld;\nuniform vec3 uSun;\nuniform float uTime;\nuniform vec3 uWalker;\n";
 const FRAGMENT_START = "float pSun = dot(normalize(vWorld), uSun);\n";
 const LIGHT_END = `
-  reflectedLight.directDiffuse *= smoothstep(-0.1, 0.14, pSun) * mix(vec3(1.0, 0.5, 0.27), vec3(1.0), smoothstep(0.02, 0.45, pSun));
-  reflectedLight.indirectDiffuse *= mix(vec3(0.3, 0.37, 0.6), vec3(1.0), smoothstep(-0.22, 0.34, pSun));
+  float pDay = smoothstep(-0.02, 0.34, pSun), pNight = 1.0 - smoothstep(-0.3, 0.0, pSun);
+  reflectedLight.directDiffuse *= smoothstep(-0.1, 0.12, pSun) * mix(vec3(1.35, 0.55, 0.24), vec3(1.0), smoothstep(0.02, 0.42, pSun));
+  reflectedLight.indirectDiffuse *= mix(mix(vec3(0.74, 0.56, 0.74), vec3(1.0), pDay), vec3(0.15, 0.24, 0.52), pNight);
+  // moonlight, from high up on one side
+  vec3 moon = normalize(mat3(viewMatrix) * (normalize(vWorld) + vec3(0.35, 0.3, 0.4)));
+  reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.1, 0.17, 0.36) * pow(max(dot(normal, moon) * 0.6 + 0.4, 0.0), 2.0) * pNight;
   vec3 toLantern = vWorld - uWalker * 1.03;
-  reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(1.0, 0.66, 0.34) * 0.75 * exp(-dot(toLantern, toLantern) * 130.0) * (1.0 - smoothstep(-0.12, 0.16, pSun));
+  float lantern = dot(toLantern, toLantern);
+  reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(1.0, 0.62, 0.3) * (0.6 * exp(-lantern * 420.0) + 0.24 * exp(-lantern * 90.0)) * (1.0 - smoothstep(-0.12, 0.16, pSun));
 `;
 const EMISSIVE_END = "totalEmissiveRadiance *= 1.0 - smoothstep(-0.12, 0.16, pSun);\n";
 
@@ -68,21 +94,18 @@ export function planetLit<M extends THREE.MeshLambertMaterial | THREE.MeshPhongM
 }
 
 const NOISE = `
-float h31(vec3 p) { p = fract(p * 0.3183099 + vec3(0.11, 0.17, 0.13)); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
-float vn(vec3 x) {
-  vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(h31(i), h31(i + vec3(1,0,0)), f.x), mix(h31(i + vec3(0,1,0)), h31(i + vec3(1,1,0)), f.x), f.y),
-             mix(mix(h31(i + vec3(0,0,1)), h31(i + vec3(1,0,1)), f.x), mix(h31(i + vec3(0,1,1)), h31(i + vec3(1,1,1)), f.x), f.y), f.z);
-}
+uniform highp sampler3D uNoise;
+${HASH}
+float vn(vec3 x) { vec3 i = floor(x), f = x - i; return texture(uNoise, (i + f * f * (3.0 - 2.0 * f) + 0.5) / 32.0).r; }
 float fbm(vec3 p) { return vn(p) * 0.55 + vn(p * 2.03) * 0.28 + vn(p * 4.1) * 0.17; }
 `;
 
 /** Meadow colours. The blades ask for them too, so they grow out of ground that matches. */
 const MEADOW = `
 vec3 meadow(float n1, float n2) {
-  vec3 g = mix(${lin("#647f3f")}, ${lin("#8a9d5b")}, smoothstep(0.34, 0.52, n1));
-  g = mix(g, ${lin("#b3b573")}, smoothstep(0.52, 0.72, n1));
-  return mix(g, ${lin("#728a48")}, n2 * 0.45);
+  vec3 g = mix(${lin("#5b8a33")}, ${lin("#83ac44")}, smoothstep(0.34, 0.52, n1));
+  g = mix(g, ${lin("#b4c258")}, smoothstep(0.52, 0.72, n1));
+  return mix(g, ${lin("#679a3c")}, n2 * 0.45);
 }
 float aliveAt(float green, float n1, float n2) { return smoothstep(0.4, 0.56, green * 1.12 + (n1 - 0.5) * 0.62 + (n2 - 0.5) * 0.12); }
 `;
@@ -148,9 +171,21 @@ export function groundMaterial(craters: THREE.Vector4[], sites: THREE.Vector3[],
       float lat = degrees(asin(clamp(p.z, -1.0, 1.0))) + (n1 - 0.5) * 1.6;
       float off = abs(lat - ${ROAD_LAT.toFixed(1)});
       col = mix(col, ${lin("#b9b683")}, smoothstep(3.0, 2.2, off) * 0.8);
-      float road = smoothstep(2.2, 1.95, off);
-      vec3 dirt = ${lin("#dfcfa8")} * (0.86 + n2 * 0.14 + n3 * 0.12);
-      dirt *= 1.0 + 0.07 * smoothstep(0.55, 0.2, abs(off - 0.95));
+      float road = smoothstep(2.25, 2.0, off + (n3 - 0.5) * ${fine ? "0.5" : "0.0"});
+      vec3 dirt = mix(${lin("#d9b98a")}, ${lin("#ecd9b0")}, n2) * (0.9 + n3 * 0.16);
+      dirt *= 1.0 + 0.08 * smoothstep(0.55, 0.2, abs(off - 0.95)) - 0.1 * smoothstep(1.3, 2.1, off);
+      ${fine ? `
+      // pebbles trodden into it
+      if (off < 2.6) {
+      vec3 cell = p * 92.0, home = floor(cell); float best = 9.0, which = 0.0;
+      for (int x = 0; x < 2; x++) for (int y = 0; y < 2; y++) for (int z = 0; z < 2; z++) {
+        vec3 c = home + floor(fract(cell) + 0.5) - vec3(x, y, z), at = c + 0.25 + 0.5 * vec3(h31(c), h31(c + 7.0), h31(c + 13.0));
+        float far = distance(cell, at) / (0.16 + 0.2 * h31(c + 3.0));
+        if (h31(c + 19.0) > 0.42 && far < best) { best = far; which = h31(c + 5.0); }
+      }
+      float pebble = smoothstep(1.0, 0.8, best);
+      dirt = mix(dirt * (1.0 - 0.12 * smoothstep(1.35, 1.0, best)), mix(${lin("#b8a084")}, ${lin("#efe0c2")}, which) * (1.06 - best * 0.16), pebble * 0.85);
+      }` : ""}
       col = mix(col, dirt, road);
       col = mix(col, ${lin("#cdbf97")}, smoothstep(1.9, 1.2, abs(lat - ${RAIL_LAT.toFixed(1)})) * 0.45);
 
@@ -158,11 +193,11 @@ export function groundMaterial(craters: THREE.Vector4[], sites: THREE.Vector3[],
       for (int i = 0; i < ${SITES}; i++) {
         float d = length(p - uSite[i]);
         col *= smoothstep(0.15, 0.24, d) * 0.35 + 0.65;
-        gWarm += exp(-d * d * 15.0) * smoothstep(0.14, 0.22, d);
+        gWarm += 0.8 * exp(-d * d * 38.0) * smoothstep(0.14, 0.21, d);
       }
       for (int i = 0; i < ${LAMP_COUNT}; i++) {
         vec3 q = p - uLamp[i];
-        gWarm += 0.9 * exp(-dot(q, q) * 260.0);
+        gWarm += 1.15 * exp(-dot(q, q) * 330.0) + 0.16 * exp(-dot(q, q) * 60.0);
       }
       diffuseColor.rgb = col;
     `,
@@ -172,7 +207,7 @@ export function groundMaterial(craters: THREE.Vector4[], sites: THREE.Vector3[],
       normal = normalize(mat3(viewMatrix) * normalize(vN + gTilt - p * dot(gTilt, p)));
     `,
     emissive: `
-      totalEmissiveRadiance = ${lin("#ffab52")} * gWarm * 0.5 * diffuseColor.rgb * 3.0 * (1.0 - smoothstep(-0.12, 0.16, pSun));
+      totalEmissiveRadiance = ${lin("#ffa24a")} * gWarm * diffuseColor.rgb * 1.6 * (1.0 - smoothstep(-0.12, 0.16, pSun));
     `,
   });
   return { material, uniforms };
@@ -185,37 +220,102 @@ export const paintMaterial = (map: THREE.Texture, nightMap: THREE.Texture) =>
   planetLit(new THREE.MeshLambertMaterial({ map, emissive: "#ffffff", emissiveMap: nightMap, emissiveIntensity: 1.25 }), { key: "paint" });
 
 /** Windows and lamps: glass with some sky in it by day, someone home at night. */
-export const paneMaterial = () => planetLit(new THREE.MeshLambertMaterial({ color: "#a9c4bd", emissive: "#ffb95c", emissiveIntensity: 1.6 }), { key: "pane" });
+export const paneMaterial = () => planetLit(new THREE.MeshLambertMaterial({ color: "#a9c4bd", emissive: "#ffb95c", emissiveIntensity: 2.7 }), { key: "pane" });
 
 // ---------------------------------------------------------------- living things
 
-export function treeMaterial(map: THREE.Texture, sway: boolean) {
-  return planetLit(new THREE.MeshLambertMaterial({ map }), {
-    key: `tree-${sway}`,
-    vertex: sway
-      ? `
+/**
+ * Leaves painted in their vertices. Each blade is lit as part of the whole crown, whichever way it lies,
+ * and lets the sun through when it's behind.
+ */
+export function leafMaterial(sway: boolean) {
+  return planetLit(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), {
+    key: `leaf-${sway}`,
+    vertex: `
       #ifdef USE_INSTANCING
-        float phase = instanceMatrix[3].x * 9.0 + instanceMatrix[3].z * 7.0;
-        transformed.xz += vec2(sin(uTime * 1.3 + phase), cos(uTime * 1.05 + phase)) * transformed.y * transformed.y * 0.022;
+        vec3 foot = instanceMatrix[3].xyz;
+        ${sway ? `
+        float phase = foot.x * 9.0 + foot.z * 7.0, high = transformed.y * transformed.y;
+        transformed.xz += vec2(sin(uTime * 1.3 + phase), cos(uTime * 1.05 + phase)) * high * 0.03;
+        transformed += sin(uTime * vec3(3.1, 2.7, 3.7) + position.yzx * 34.0 + phase) * 0.006 * smoothstep(0.08, 0.3, length(position.xz) + position.y * 0.3);` : ""}
         // one that gets between the camera and the visitor steps aside
-        vec3 crown = instanceMatrix[3].xyz * 1.05, line = uWalker * 1.03 - cameraPosition;
+        vec3 crown = foot * 1.05, line = uWalker * 1.03 - cameraPosition;
         float along = clamp(dot(crown - cameraPosition, line) / dot(line, line), 0.0, 0.6);
-        transformed *= smoothstep(0.045, 0.085, distance(cameraPosition, crown)) * smoothstep(0.026, 0.055, distance(cameraPosition + line * along, crown));
-      #endif`
-      : "",
+        transformed *= smoothstep(0.045, 0.11, distance(cameraPosition, crown)) * smoothstep(0.026, 0.06, distance(cameraPosition + line * along, crown));
+      #endif`,
+    normal: "normal = normalize(vNormal);",
+    emissive: `
+      float through = pow(max(dot(normalize(vWorld - cameraPosition), uSun), 0.0), 4.0);
+      totalEmissiveRadiance = diffuseColor.rgb * vec3(1.0, 0.92, 0.45) * through * 0.55 * smoothstep(-0.05, 0.25, pSun);`,
+  });
+}
+
+/** The wild flowers: white in the model takes the drift's own colour. */
+export function meadowMaterial() {
+  return planetLit(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), {
+    key: "meadow",
+    vertex: `
+      float bend = sin(uTime * 1.6 + instanceMatrix[3].x * 60.0) + 0.5 * sin(uTime * 2.9 + instanceMatrix[3].z * 90.0);
+      transformed.xz += vec2(0.1, 0.07) * bend * transformed.y * transformed.y;
+      transformed *= 1.0 - smoothstep(0.32, 0.52, distance(cameraPosition, instanceMatrix[3].xyz));
+      #ifdef USE_INSTANCING_COLOR
+        // the stalk and the middle keep their own colour
+        if (min(color.r, min(color.g, color.b)) < 0.9) vColor.rgb = color.rgb;
+      #endif`,
+    normal: "normal = normalize(vNormal);",
+  });
+}
+
+export function wingMaterial() {
+  return planetLit(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, emissive: "#ffffff" }), {
+    key: "wing",
+    vertex: `
+      float beat = instanceMatrix[3].x * 91.0 + instanceMatrix[3].z * 77.0;
+      float lift = 0.35 + 0.95 * sin(uTime * 19.0 + beat), wide = abs(position.x);
+      transformed.x *= cos(lift);
+      transformed.y += sin(lift) * wide;
+      transformed *= smoothstep(0.04, 0.12, distance(cameraPosition, instanceMatrix[3].xyz));`,
+    normal: "normal = normalize(vNormal);",
+    emissive: "totalEmissiveRadiance = diffuseColor.rgb * 0.35 * smoothstep(-0.05, 0.2, pSun);",
+  });
+}
+
+/** Little lights that come and go, each in its own time. */
+export function fireflyMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: { uTime: shared.uTime, uScale: { value: 1 }, uNight: { value: 0 } },
+    vertexShader: `
+      attribute float aPhase; varying float vOn; uniform float uTime, uScale, uNight;
+      void main() {
+        vOn = uNight * smoothstep(-0.1, 0.8, sin(uTime * (0.8 + fract(aPhase) * 0.9) + aPhase * 7.0));
+        vec4 v = modelViewMatrix * vec4(position, 1.0);
+        vOn *= smoothstep(0.02, 0.06, -v.z);
+        gl_Position = projectionMatrix * v;
+        gl_PointSize = max(2.0, 0.011 * uScale / -v.z);
+      }`,
+    fragmentShader: `
+      varying float vOn;
+      void main() {
+        float d = length(gl_PointCoord - 0.5) * 2.0, core = smoothstep(0.3, 0.05, d), halo = pow(max(0.0, 1.0 - d), 3.0);
+        gl_FragColor = vec4(mix(${lin("#c8e84a")}, ${lin("#fff6b0")}, core) * (core * 3.0 + halo * 0.5) * vOn, 1.0);
+        #include <colorspace_fragment>
+      }`,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
   });
 }
 
 /** Tufts of grass. Only the ones near the camera are drawn, and they lean away from the visitor's feet. */
 export function grassMaterial() {
-  return planetLit(new THREE.MeshLambertMaterial(), {
+  return planetLit(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), {
     key: "grass",
     vertexPars: `attribute float aGreen; varying vec3 vTint;\n${NOISE}${MEADOW}`,
     vertex: `
       vec3 root = instanceMatrix[3].xyz, p = normalize(root);
       float n1 = fbm(p * 5.0), n2 = vn(p * 31.0);
       float tall = transformed.y;
-      vTint = meadow(n1, n2) * mix(0.8, 1.42, tall);
+      vTint = meadow(n1, n2) * mix(0.62, 1.4, tall) * mix(vec3(1.0), vec3(1.12, 1.04, 0.72), tall * tall);
       transformed *= aliveAt(aGreen, n1, n2) * (1.0 - smoothstep(0.55, 0.95, distance(cameraPosition, root))) * (0.65 + n2 * 0.7);
       float gust = sin(uTime * 1.7 + p.x * 21.0 + p.z * 17.0) + 0.5 * sin(uTime * 3.1 + p.y * 43.0);
       transformed.xz += vec2(0.13, 0.09) * gust * tall * tall;
@@ -226,6 +326,10 @@ export function grassMaterial() {
     `,
     fragmentPars: "varying vec3 vTint;\n",
     color: "diffuseColor.rgb = vTint;",
+    normal: "normal = normalize(vNormal);",
+    emissive: `
+      float through = pow(max(dot(normalize(vWorld - cameraPosition), uSun), 0.0), 3.0);
+      totalEmissiveRadiance = vTint * vec3(1.0, 0.95, 0.4) * through * 0.45 * smoothstep(-0.05, 0.25, pSun);`,
   });
 }
 
@@ -247,16 +351,35 @@ export function flowerMaterial() {
   });
 }
 
+/** The lake: the sky on its surface, the bed showing through where it's shallow, and foam along the shore. */
 export function waterMaterial() {
-  return planetLit(new THREE.MeshPhongMaterial({ color: "#5fa79f", specular: "#c9b48e", shininess: 70, transparent: true, opacity: 0.88 }), {
-    key: "water",
-    fragmentPars: NOISE,
-    normal: `
-      vec3 wp = vWorld;
-      vec3 wave = vec3(vn(wp * 46.0 + uTime * 0.6), vn(wp * 46.0 + 17.0 - uTime * 0.5), vn(wp * 46.0 + 41.0 + uTime * 0.43)) - 0.5;
-      wave += 0.8 * (vec3(vn(wp * 121.0 - uTime), vn(wp * 121.0 + 7.0 + uTime * 0.9), vn(wp * 121.0 + 23.0 - uTime * 0.8)) - 0.5);
-      normal = normalize(normal + wave * 0.17);
-    `,
+  return new THREE.ShaderMaterial({
+    uniforms: shared,
+    transparent: true,
+    depthWrite: false,
+    vertexShader: "attribute float aDepth; varying float vDepth; varying vec3 vWorld; void main() { vDepth = aDepth; vWorld = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0); }",
+    fragmentShader: `
+      uniform vec3 uSun; uniform float uTime; varying float vDepth; varying vec3 vWorld;
+      ${NOISE}${AIR}
+      void main() {
+        vec3 up = normalize(vWorld), dir = normalize(vWorld - cameraPosition), q = vWorld * 38.0;
+        float s = dot(up, uSun), far = distance(cameraPosition, vWorld), calm = 1.0 - smoothstep(0.4, 2.0, far);
+        vec3 wave = vec3(vn(q + uTime * 0.5), vn(q + 17.0 - uTime * 0.42), vn(q + 41.0 + uTime * 0.36)) - 0.5;
+        wave += 0.7 * (vec3(vn(q * 2.7 - uTime * 0.8), vn(q * 2.7 + 7.0 + uTime * 0.7), vn(q * 2.7 + 23.0 - uTime * 0.6)) - 0.5);
+        vec3 n = normalize(up + wave * 0.13 * calm), back = reflect(dir, n);
+        float face = max(dot(-dir, n), 0.0), mirror = 0.04 + 0.96 * pow(1.0 - face, 5.0);
+        float light = mix(0.1, 1.0, smoothstep(-0.22, 0.26, s)), deep = smoothstep(0.0, 0.03, vDepth);
+        vec3 col = mix(${lin("#5fd0bd")}, ${lin("#14708f")}, deep) * light;
+        col = mix(col, airAt(dot(back, up), pow(max(dot(back, uSun), 0.0), 1.5), s), clamp(mirror + 0.08, 0.0, 1.0));
+        col += mix(${lin("#ff9a4d")}, ${lin("#fff3d6")}, smoothstep(0.0, 0.4, s)) * pow(max(dot(back, uSun), 0.0), 420.0) * 5.0 * smoothstep(-0.1, 0.06, s);
+        // two lines of foam that wash in and out
+        float ripple = vn(q * 1.6) * 0.0022, wash = 0.0011 * sin(uTime * 0.9 + vn(q * 0.3) * 6.0);
+        float foam = smoothstep(0.0022, 0.0006, vDepth - ripple - wash) + 0.5 * smoothstep(0.0009, 0.0, abs(vDepth - 0.0052 - ripple - wash * 1.6));
+        col = mix(col, vec3(0.96, 1.0, 0.98) * light, clamp(foam, 0.0, 1.0) * 0.85);
+        gl_FragColor = vec4(col, clamp(mix(0.62, 0.96, deep) + mirror + foam, 0.0, 1.0));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
   });
 }
 
@@ -286,6 +409,20 @@ export function airMaterial() {
   });
 }
 
+/** The colour of the air in a direction: `el` is the height over the horizon, `near` how close to the sun, `s` the hour. */
+const AIR = `
+vec3 airAt(float el, float near, float s) {
+  float up = clamp(el, 0.0, 1.3), low = exp(-up * 3.4);
+  vec3 day = mix(mix(${lin("#2a86cf")}, ${lin("#8ed6f0")}, exp(-up * 1.5)), ${lin("#fff0d2")}, pow(low, 2.2) * 0.9);
+  vec3 dusk = mix(${lin("#3b4a96")}, ${lin("#b8629f")}, smoothstep(0.75, 0.22, up));
+  dusk = mix(dusk, ${lin("#ff8757")}, smoothstep(0.38, 0.08, up) * (0.45 + 0.55 * near));
+  dusk = mix(dusk, ${lin("#ffcf7d")}, smoothstep(0.16, -0.02, up) * (0.25 + 0.75 * near));
+  vec3 night = mix(${lin("#0a1430")}, ${lin("#27437a")}, pow(low, 1.3));
+  float d = smoothstep(0.0, 0.36, s), n = 1.0 - smoothstep(-0.4, -0.08, s);
+  return mix(mix(dusk, day, d), night, n);
+}
+`;
+
 /**
  * The sky from the ground: blue-green and cream by day, orange low down at dusk, stars at night.
  * Thin cloud drifts high up, and after dark there's a little green light in it.
@@ -299,27 +436,24 @@ export function skyMaterial(low: boolean) {
     vertexShader: "varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * viewMatrix * vec4(position + cameraPosition, 1.0); }",
     fragmentShader: `
       uniform vec3 uSun; uniform float uInside; uniform float uTime; varying vec3 vDir;
-      ${NOISE}
+      ${NOISE}${AIR}
       // where this line of sight meets a shell of radius r around the planet
       vec3 shell(vec3 dir, float r) { float b = dot(cameraPosition, dir); return cameraPosition + dir * (-b + sqrt(max(b * b - dot(cameraPosition, cameraPosition) + r * r, 0.0))); }
       void main() {
         vec3 dir = normalize(vDir), up = normalize(cameraPosition);
         float s = dot(up, uSun), rise = dot(dir, up), el = rise + sqrt(max(0.0, 1.0 - 1.0 / dot(cameraPosition, cameraPosition))), near = max(dot(dir, uSun), 0.0);
-        float day = smoothstep(-0.16, 0.26, s), dusk = smoothstep(-0.42, -0.02, s) * (1.0 - smoothstep(0.12, 0.5, s));
+        float day = smoothstep(-0.04, 0.32, s), night = 1.0 - smoothstep(-0.4, -0.08, s), dusk = (1.0 - day) * (1.0 - night);
         float low = exp(-max(el, 0.0) * 2.1);
-        vec3 blue = mix(${lin("#2f8fc4")}, ${lin("#8fd6e6")}, smoothstep(1.05, 0.3, el));
-        vec3 col = mix(blue, ${lin("#fbf0d4")}, pow(low, 2.6));
-        col = mix(col, mix(${lin("#c56a5b")}, ${lin("#ffb066")}, pow(near, 2.0)), dusk * low * (0.55 + 0.45 * near));
-        float a = max(day * mix(0.9, 1.0, low), dusk * low * 0.9);
-        col = mix(${lin("#16243a")}, col, clamp(a, 0.0, 1.0));
-        a = max(a, 0.5 * low);
+        vec3 col = airAt(el, pow(near, 1.5), s);
+        // How much of the stars it hides.
+        float a = mix(mix(mix(0.86, 1.0, low), 0.99, day), mix(0.5, 0.92, low), night);
         ${low ? "" : `
         // thin cloud, combed out sideways; it covers the whole sky, so it has to be cheap
         vec3 p = shell(dir, 2.1);
         float comb = 0.5 + 0.25 * (sin(p.x * 4.1 + p.z * 9.0 + uTime * 0.01) + sin(p.y * 3.7 - p.z * 7.0));
         vec3 strand = vec3(p.xy * 3.4, p.z * 9.0) + comb * 1.7 + vec3(0.0, uTime * 0.004, 3.0);
         float wisp = smoothstep(0.46, 0.8, vn(strand) * 0.62 + vn(strand * 2.7) * 0.38) * smoothstep(-0.22, 0.05, rise);
-        vec3 lit = mix(${lin("#33476a")}, mix(${lin("#ff9d78")}, ${lin("#fffaf0")}, smoothstep(0.0, 0.4, s)), max(day, dusk));
+        vec3 lit = mix(${lin("#33476a")}, mix(${lin("#ffab86")}, ${lin("#ffffff")}, day), 1.0 - night);
         col = mix(col, lit, wisp * mix(0.35, 0.72, day));
         a = max(a, wisp * mix(0.3, 0.72, day));`}
         // the northern lights: hanging curtains, only when it's properly dark
@@ -335,8 +469,9 @@ export function skyMaterial(low: boolean) {
           a = max(a, band * 0.8);
         }
         // the sun itself
-        float disc = smoothstep(0.9986, 0.9991, dot(dir, uSun)), glow = pow(near, 90.0) * 0.55 + pow(near, 12.0) * 0.16;
-        col = mix(col, ${lin("#fff6df")}, clamp(disc + glow * day, 0.0, 1.0));
+        vec3 sun = mix(${lin("#ff9a4d")}, ${lin("#fff3d6")}, smoothstep(0.0, 0.4, s));
+        float disc = smoothstep(0.9986, 0.9991, dot(dir, uSun)), glow = pow(near, 90.0) * 0.6 + pow(near, 10.0) * 0.2;
+        col = mix(col, sun, clamp(glow, 0.0, 1.0)) + sun * disc * 5.0;
         gl_FragColor = vec4(col, clamp(max(a, glow * 0.8) * uInside + disc, 0.0, 1.0));
         #include <colorspace_fragment>
       }`,
@@ -352,8 +487,8 @@ export function cloudMaterial() {
     vertexPars: "varying float vTop;\n",
     vertex: "vTop = normal.y;",
     fragmentPars: "varying float vTop;\n",
-    // Up there the sun sets later than on the ground.
-    start: "pSun += 0.32;",
+    // Up there the sun sets later than on the ground, and they take most of their light from the sky you're under.
+    start: "pSun = mix(pSun, dot(normalize(uWalker), uSun), 0.6) + 0.16;",
     color: `
       float under = smoothstep(0.35, -0.6, vTop), awake = smoothstep(-0.2, 0.16, pSun);
       diffuseColor.rgb = mix(diffuseColor.rgb, ${lin("#c9dbe6")}, under) * mix(0.2, 1.0, awake);`,
@@ -361,7 +496,7 @@ export function cloudMaterial() {
     emissive: `
       vec3 dim = ${lin("#46536f", 0.6)} * (1.25 - 0.85 * under);
       vec3 ember = mix(${lin("#ffb489", 0.62)}, ${lin("#c9788c", 0.6)}, under);
-      totalEmissiveRadiance = vColor.rgb * mix(dim, mix(ember, vec3(mix(0.76, 0.44, under)), smoothstep(0.12, 0.5, pSun)), awake);`,
+      totalEmissiveRadiance = vColor.rgb * mix(dim, mix(ember, mix(vec3(0.82, 0.84, 0.87), vec3(0.36, 0.45, 0.6), under), smoothstep(0.12, 0.5, pSun)), awake);`,
   });
 }
 
@@ -533,7 +668,7 @@ export function dotMaterial(additive: boolean) {
     uniforms: { uScale: { value: 1 } },
     vertexShader: `
       attribute vec4 aColor; attribute float aSize; varying vec4 vColor; uniform float uScale;
-      void main() { vColor = aColor; vec4 v = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * v; gl_PointSize = aSize * uScale / -v.z; }`,
+      void main() { vColor = aColor; vec4 v = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * v; gl_PointSize = aSize * uScale / -v.z; vColor.a *= smoothstep(0.035, 0.1, -v.z); }`,
     fragmentShader: `
       varying vec4 vColor;
       void main() {

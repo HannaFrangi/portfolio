@@ -20,6 +20,7 @@ from mathutils import Matrix, Vector, noise
 
 import devices
 import egg
+import garden
 import kit
 import landmarks as lm
 import robot
@@ -579,18 +580,6 @@ def job_world():
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, "world.blend"))
 
 
-def job_props():
-    """Single trees, rocks and lamps for the walkable planet to place by itself. Reuses the finished world bake."""
-    path = os.path.join(OUT, "world.blend")
-    bpy.ops.wm.open_mainfile(filepath=path)
-    out = []
-    for name in ("tree_round", "tree_cone", "tree_tall", "rock", "lamp", "lamp_glow"):
-        ob = bpy.data.objects.new(f"prop_{name}", bpy.data.objects[name].data)
-        bpy.context.scene.collection.objects.link(ob)
-        out.append(ob)
-    export(os.path.join(OUT, "props.glb"), out)
-
-
 def job_clouds():
     kit.reset()
     setup_materials()
@@ -735,7 +724,21 @@ def job_egg():
         shot("egg", (0, -11, 0.2), (0, 0, 0.2), fov=26, size=(1500, 1100), samples=48)
 
 
-JOBS = {"world": job_world, "props": job_props, "clouds": job_clouds, "robot": job_robot, "devices": job_devices, "rooms": job_rooms, "sky": job_sky, "egg": job_egg}
+def job_garden():
+    """Trees, bushes, stones and street furniture for the walkable planet, painted in their vertices."""
+    kit.reset()
+    setup_materials()
+    kit.dome(1.0)
+    export(os.path.join(OUT, "garden.glb"), garden.build(), export_vertex_color="ACTIVE", export_active_vertex_color_when_no_material=True)
+    if "preview" in ARGS:
+        garden.show()
+        kit.dome(0.8, "#dfeaf0")
+        ground = kit.box((8, 8, 0.02), "grass", (0, 0, -0.012))
+        ground.name = "floor"
+        shot("garden", (0, -5.6, 3.3), (0, 0, 0.18), fov=33, size=(1600, 1000), samples=48)
+
+
+JOBS = {"world": job_world, "clouds": job_clouds, "robot": job_robot, "devices": job_devices, "rooms": job_rooms, "sky": job_sky, "garden": job_garden, "egg": job_egg}
 for job in [a for a in ARGS if a in JOBS] or JOBS:
     JOBS[job]()
     print(f"[models] {job} done", flush=True)

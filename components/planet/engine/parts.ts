@@ -4,7 +4,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { LAKE, angle, at, dot, height, type V3 } from "@/lib/planet/ground";
 import { PLACES } from "@/lib/planet/places";
-import { greenAt, open } from "@/lib/planet/walk";
+import { greenAt, open } from "@/lib/planet/land";
 import { CRATERS, dotMaterial, flowerMaterial, grassMaterial, groundMaterial } from "./shade";
 
 // ---------------------------------------------------------------- loading
@@ -24,16 +24,16 @@ export async function loadAssets(low: boolean, progress: (share: number) => void
       t.anisotropy = 4;
       return t;
     });
-  const [world, props, sky, robot, robotLite, paint, paintNight, robotPaint] = await Promise.all([
-    model("world"), model("props"), model("sky"), model("robot"), model("robot-lite"),
+  const [world, garden, sky, robot, robotLite, paint, paintNight, robotPaint] = await Promise.all([
+    model("world"), model("garden"), model("sky"), model("robot"), model("robot-lite"),
     bake(low ? "world-props-sm" : "world-props"), bake("world-props-night"), bake("robot"),
   ]);
   world.updateMatrixWorld(true);
-  props.updateMatrixWorld(true);
+  garden.updateMatrixWorld(true);
   sky.updateMatrixWorld(true);
   robot.updateMatrixWorld(true);
   robotLite.updateMatrixWorld(true);
-  return { world, props, sky, robot, robotLite, paint, paintNight, robotPaint };
+  return { world, garden, sky, robot, robotLite, paint, paintNight, robotPaint };
 }
 
 /** Compressed models store whole numbers and a scale; this gives back plain floats in place. */
@@ -118,13 +118,14 @@ export function buildGround(low: boolean) {
 
 /** Thousands of tufts, in patches: only the patches round the visitor get drawn. */
 export function buildGrass(count: number): { mesh: THREE.InstancedMesh; d: V3 }[] {
-  // Four leaning blades, each drawn from both sides, all lit as if they were the ground.
+  // Six curved blades, all lit as if they were the ground.
   const at: number[] = [], up: number[] = [];
-  for (let i = 0; i < 4; i++) {
-    const a = i * 1.7 + 0.4, r = 0.16 + (i % 2) * 0.12, x = Math.cos(a) * r, z = Math.sin(a) * r, w = 0.085, tall = 0.72 + (i % 3) * 0.14;
-    const base = [x - Math.sin(a) * w, 0, z + Math.cos(a) * w], other = [x + Math.sin(a) * w, 0, z - Math.cos(a) * w], tip = [x * 2.3, tall, z * 2.3];
-    at.push(...base, ...other, ...tip, ...other, ...base, ...tip);
-    for (let k = 0; k < 6; k++) up.push(0, 1, 0);
+  for (let i = 0; i < 6; i++) {
+    const a = i * 2.4 + 0.4, r = 0.1 + (i % 3) * 0.1, x = Math.cos(a) * r, z = Math.sin(a) * r, w = 0.052 + (i % 2) * 0.016, tall = 0.62 + ((i * 5) % 6) * 0.075;
+    const sx = -Math.sin(a) * w, sz = Math.cos(a) * w, bend = (k: number) => 1 + k * k * 2.1;
+    const left = [x - sx, 0, z - sz], right = [x + sx, 0, z + sz], kneeL = [x * bend(0.55) - sx * 0.8, tall * 0.6, z * bend(0.55) - sz * 0.8], kneeR = [x * bend(0.55) + sx * 0.8, tall * 0.6, z * bend(0.55) + sz * 0.8], tip = [x * bend(1), tall, z * bend(1)];
+    at.push(...left, ...right, ...kneeR, ...left, ...kneeR, ...kneeL, ...kneeL, ...kneeR, ...tip);
+    for (let k = 0; k < 9; k++) up.push(0, 1, 0);
   }
   const blades = new THREE.Float32BufferAttribute(at, 3), normals = new THREE.Float32BufferAttribute(up, 3);
   const even = (i: number, n: number, wobble: number): V3 => {
@@ -132,13 +133,13 @@ export function buildGrass(count: number): { mesh: THREE.InstancedMesh; d: V3 }[
     return [Math.cos(a) * r, y, Math.sin(a) * r];
   };
   const patches = Array.from({ length: 60 }, (_, i) => ({ d: even(i, 60, 0), tufts: [] as [V3, number, number][] }));
-  const total = count * 1.9;
-  for (let i = 0, n = 0; i < total && n < count; i++) {
-    const d = even(i, total, Math.sin(i * 12.9898) * 0.9);
+  for (let i = 0; i < count; i++) {
+    const d = even(i, count, Math.sin(i * 12.9898) * 0.9);
     if (!open(d, 0.004)) continue;
     const green = greenAt(d);
-    if (green < 0.35) continue;
-    n++;
+    // Not on the beach, nor up in the snow.
+    const h = height(d);
+    if (green < 0.35 || h < -0.0035 || h > 0.05) continue;
     patches.reduce((best, p) => (dot(p.d, d) > dot(best.d, d) ? p : best)).tufts.push([d, green, i]);
   }
   const material = grassMaterial(), m = new THREE.Matrix4();

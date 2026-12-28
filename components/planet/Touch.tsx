@@ -38,6 +38,11 @@ export default function Touch({ visit, stage }: Pick<Running, "visit" | "stage">
       if (e.key === "Escape") return held() || justFreed(e.timeStamp) ? undefined : visit.leave();
       if (e.repeat && !KEYS[e.code]) return;
       if (e.code === "KeyE") return visit.onward();
+      // On a button, the space bar presses it.
+      if (e.code === "Space" && !(e.target as Element).closest?.("a, button")) {
+        e.preventDefault();
+        return visit.jump();
+      }
       const place = /^Digit\d$/.test(e.code) && PLACES[Number(e.code[5]) - 1];
       if (place) return visit.goTo(place.id);
       if (KEYS[e.code]) {

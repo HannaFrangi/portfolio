@@ -130,7 +130,7 @@ export default function Hud({ visit, stage, sound }: Running) {
           </div>
         ) : (
           !view.moved &&
-          !words && <p className="planet-note">{touch ? "Drag to walk, or tap where you want to go." : `Walk with WASD or the arrow keys, Shift to run. ${able ? "Move the mouse to look around, and click to go where you're looking." : "Drag to look around, or click where you want to go."}`}</p>
+          !words && <p className="planet-note">{touch ? "Drag to walk, or tap where you want to go. Tap the robot to jump." : `Walk with WASD or the arrow keys, Shift to run, Space to jump. ${able ? "Move the mouse to look around, and click to go where you're looking." : "Drag to look around, or click where you want to go."}`}</p>
         )}
         {able && (mouse || view.moved) && <p className="planet-keys">{mouse ? <><kbd>Esc</kbd> gives you the mouse back</> : "Click the view to look around with the mouse"}</p>}
       </div>

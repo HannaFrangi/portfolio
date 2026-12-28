@@ -61,11 +61,13 @@ test.describe("the planet", () => {
 
   test("the mouse is the camera on a computer, until Esc", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name === "phone", "there's no mouse on a phone");
+    test.slow();
     await start(page);
     const held = () => page.evaluate(() => document.pointerLockElement?.className ?? null);
     await expect.poll(held).toBe("planet-canvas");
     const tag = page.locator('.planet-tags [data-id="robostars"]');
-    await expect(tag).toBeVisible({ timeout: 20_000 });
+    // Shown once it has landed: 34 frames at the least, and software 3D draws a few a second.
+    await expect(tag).toBeVisible({ timeout: 45_000 });
     // Looking away takes the building out of view, and it stays that way: nothing turns the camera back.
     await page.mouse.move(400, 400);
     await page.mouse.move(400, 100, { steps: 6 });
