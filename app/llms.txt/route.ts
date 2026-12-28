@@ -36,7 +36,8 @@ ${toolkit.map((t) => `- ${t.group}: ${t.items.join(", ")}`).join("\n")}
 
 ## Links
 
-- [Portfolio](${siteUrl})
+- [Portfolio, as a planet to walk around](${siteUrl})
+- [Portfolio, as a regular page](${siteUrl}/site)
 - [CV (PDF)](${siteUrl}${person.cv})
 - [GitHub](${person.github})
 - [LinkedIn](${person.linkedin})
