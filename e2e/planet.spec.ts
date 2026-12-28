@@ -66,7 +66,8 @@ test.describe("the planet", () => {
   test("the regular site is one click away", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("link", { name: "Just show me the site" }).click();
-    await expect(page).toHaveURL(/\/site$/);
+    // Software 3D keeps the machine busy, so the page change can take a while here.
+    await expect(page).toHaveURL(/\/site$/, { timeout: 20_000 });
     await expect(page.locator("#work")).toBeAttached();
   });
 
