@@ -9,8 +9,9 @@ Live: https://portfolio-seven-puce-lxb2vtku9r.vercel.app (moving to a custom dom
 The portfolio is a small planet you walk around on. You're the robot; the road goes past a building for every project, and you walk in through the front door, down the hall and out the back. Inside are the project's real screens and what I did on it. There's no score and nothing to unlock.
 
 - **RoboStars** is a robotics workshop with a gate that checks who you are, **TheBooker** a salon, **SMS Cleaning** a dirty floor that comes up clean wherever you walk, **HomeRoots** a living room and **Reevu** a restaurant. The observatory on the hill is the "About me", the rocket is the contact page, and one plot is still free.
-- Walk with the arrow keys or `WASD` (`Shift` runs), or click where you want to go. On a phone, drag to walk or tap a spot. The list of places walks you to any door by itself, and **Skip the walk** goes straight in.
+- Walk with the arrow keys or `WASD` (`Shift` runs). On a computer the mouse is the camera, like in a game: click to go to what you're looking at, `1`–`8` for the places, `E` for the orange button, `Esc` to get the mouse back. On a phone, drag to walk or tap a spot. The list of places walks you to any door by itself, and **Skip the walk** goes straight in.
 - **Just show me the site** is on screen the whole time and opens the regular page at `/site`. Browsers without WebGL are sent there by themselves, and old links such as `/#work` still land on the right section.
+- **Look up:** clouds, birds, hot-air balloons and an airship by day, other planets beyond them, and northern lights and falling stars at night.
 
 ## The regular page (`/site`)
 
@@ -96,6 +97,7 @@ The planet, its buildings, the robot and the devices are modelled by Python in `
 npm run models                                                        # full quality
 blender -b --factory-startup -P blender/build.py -- preview world     # just renders, into blender/out
 blender -b --factory-startup -P blender/build.py -- rooms room=sms    # one room, then node blender/pack.mjs
+blender -b --factory-startup -P blender/build.py -- sky preview       # clouds, balloons, airship and birds
 ```
 
 In development, **Shift+M** toggles the midnight easter egg so it can be checked at any hour. It is stripped from production builds.

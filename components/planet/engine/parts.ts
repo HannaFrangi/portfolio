@@ -24,21 +24,22 @@ export async function loadAssets(low: boolean, progress: (share: number) => void
       t.anisotropy = 4;
       return t;
     });
-  const [world, props, robot, robotLite, paint, paintNight, robotPaint] = await Promise.all([
-    model("world"), model("props"), model("robot"), model("robot-lite"),
+  const [world, props, sky, robot, robotLite, paint, paintNight, robotPaint] = await Promise.all([
+    model("world"), model("props"), model("sky"), model("robot"), model("robot-lite"),
     bake(low ? "world-props-sm" : "world-props"), bake("world-props-night"), bake("robot"),
   ]);
   world.updateMatrixWorld(true);
   props.updateMatrixWorld(true);
+  sky.updateMatrixWorld(true);
   robot.updateMatrixWorld(true);
   robotLite.updateMatrixWorld(true);
-  return { world, props, robot, robotLite, paint, paintNight, robotPaint };
+  return { world, props, sky, robot, robotLite, paint, paintNight, robotPaint };
 }
 
 /** Compressed models store whole numbers and a scale; this gives back plain floats in place. */
 export function plain(mesh: THREE.Mesh, matrix = mesh.matrixWorld) {
   const out = new THREE.BufferGeometry();
-  for (const name of ["position", "normal", "uv"]) {
+  for (const name of ["position", "normal", "uv", "color"]) {
     const from = mesh.geometry.getAttribute(name);
     if (!from) continue;
     const to = new Float32Array(from.count * from.itemSize);
@@ -283,15 +284,6 @@ export class Crowd {
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
-}
-
-/** A heap of balls, squashed underneath: reads as a cloud from every side, which a planet needs. */
-export function puff() {
-  const balls: [number, number, number, number][] = [[0, 0.1, 0, 0.3], [0.3, 0.02, 0.06, 0.23], [-0.31, 0.03, -0.04, 0.22], [0.12, 0.04, 0.24, 0.2], [-0.13, 0.02, -0.23, 0.21], [0.16, 0.16, -0.13, 0.2], [-0.16, 0.13, 0.15, 0.2], [0.5, -0.03, 0, 0.13], [-0.49, -0.02, 0.06, 0.14]];
-  const g = mergeGeometries(balls.map(([x, y, z, r]) => new THREE.SphereGeometry(r, 14, 10).translate(x, y, z)))!;
-  const pos = g.getAttribute("position");
-  for (let i = 0; i < pos.count; i++) if (pos.getY(i) < -0.04) pos.setY(i, -0.04 + (pos.getY(i) + 0.04) * 0.45);
-  return g;
 }
 
 type RobotPart = { crowd: Crowd; joint: string; at: THREE.Vector3; tinted: boolean };

@@ -19,6 +19,9 @@ const FINE = ["0.4", "0.0015"];
 // Drawn a few pixels tall and by the dozen, so these can lose far more.
 const CROWD = ["0.09", "0.03"];
 
+// Smooth all over and never close, but their outlines show against the sky.
+const SKY = ["0.75", "0.002"];
+
 const ROOMS = ["robostars", "thebooker", "sms", "homeroots", "reevu", "about"];
 
 const models = [
@@ -27,6 +30,8 @@ const models = [
   ["robot", "robot", FINE],
   ["devices", "devices", FINE],
   ["props", "props", FINE],
+  ["sky", "sky", SKY],
+  ["egg", "egg", SKY],
   ["robot", "robot-lite", CROWD],
   ...ROOMS.map((r) => [`room-${r}`, `room-${r}`, FINE]),
 ].map(([src, out, [ratio, error]]) =>

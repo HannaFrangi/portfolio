@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
-import { angle } from "@/lib/planet/ground";
+import { angle, clamp } from "@/lib/planet/ground";
 import { PLACES } from "@/lib/planet/places";
 import { roomOf, type RoomId } from "@/lib/planet/rooms";
 import type { Stroll } from "@/lib/planet/stroll";
@@ -11,6 +11,9 @@ import { Hall, type HallKit } from "./hall";
 import { Outdoors } from "./outdoors";
 import type { Assets } from "./parts";
 import { planetLit, shared } from "./shade";
+
+/** How far down the screen the dot sits; matches .planet-aim in planet.css. */
+const AIM = 0.44;
 
 /** Draws the visit: the planet when the visitor is outside, the right hall when they're in one. */
 export class Stage {
@@ -22,9 +25,11 @@ export class Stage {
   private ratio: number;
   private slow = 0;
   private dragged = 0;
+  /** The mouse is the camera, like in a game: nothing else turns it while the visitor walks. */
+  private mouse = false;
   frames = 0;
 
-  constructor(private canvas: HTMLCanvasElement, private visit: Stroll, assets: Assets, private opts: { low: boolean; reduced: boolean; font: string; failed: (e: unknown) => void }) {
+  constructor(readonly canvas: HTMLCanvasElement, private visit: Stroll, assets: Assets, private opts: { low: boolean; reduced: boolean; font: string; failed: (e: unknown) => void }) {
     const { low, reduced, font } = opts;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
     this.ratio = Math.min(window.devicePixelRatio || 1, low ? 1.25 : 2);
@@ -84,6 +89,11 @@ export class Stage {
     return [((x - r.left) / r.width) * 2 - 1, 1 - ((y - r.top) / r.height) * 2];
   }
 
+  /** The middle of the view, where the mouse points while it's the camera. Just above the robot's head. */
+  aim(): [number, number] {
+    const r = this.canvas.getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height * AIM];
+  }
   tap(x: number, y: number) {
     const { visit } = this;
     if (visit.view.dark) return;
@@ -105,6 +115,7 @@ export class Stage {
     if (!hit) return;
     if ("place" in hit) visit.goTo(hit.place);
     else if ("neighbour" in hit) this.outdoors.greet(hit.neighbour);
+    else if ("saucer" in hit) visit.walkTo(hit.saucer);
     else {
       visit.walkTo(hit.ground);
       this.outdoors.mark(hit.ground);
@@ -133,6 +144,26 @@ export class Stage {
       if (hall instanceof Hall) hall.looking = 1.6;
     } else walker.look = turned(walker.d, walker.look, by);
   }
+  steerByMouse(on: boolean) {
+    this.mouse = on;
+    // Given back: whatever's on the wall may turn the camera again.
+    for (const hall of this.halls.values()) if (hall instanceof Hall) hall.looking = Math.min(hall.looking, 1.6);
+  }
+  /** The mouse moved: radians to the right and up. */
+  turn(right: number, up: number) {
+    const { visit } = this, { follow } = this.outdoors;
+    if (visit.view.dark) return;
+    this.dragged = 1.6;
+    if (this.inside) {
+      const hall = this.halls.get(this.inside);
+      if (!(hall instanceof Hall)) return;
+      hall.turn(visit.visitor, right, up);
+      hall.looking = 1e9; // until it walks to the next stop by itself
+    } else if (follow.k === 1) {
+      visit.walker.look = turned(visit.walker.d, visit.walker.look, right);
+      follow.tilt = clamp(follow.tilt + up, -0.8, 1.2);
+    }
+  }
   zoom(by: number) {
     if (!this.inside) this.outdoors.follow.zoom(by);
   }
@@ -153,6 +184,7 @@ export class Stage {
     const { room } = visit.view;
     if (room !== this.inside) {
       this.inside = room;
+      this.outdoors.follow.tilt = 0;
       const hall = room && this.halls.get(room);
       if (hall instanceof Hall) hall.arrive(visit);
       this.tone(!!room);
@@ -185,6 +217,12 @@ export class Stage {
     this.dragged = Math.max(0, this.dragged - dt);
     if (this.dragged > 0) return;
     const { walker: w, visitor: v } = this.visit;
+    if (this.mouse) {
+      if (!(this.inside ? v : w).route.length) return;
+      // Walking by itself: the camera may look where it's going again.
+      const hall = this.inside && this.halls.get(this.inside);
+      if (hall instanceof Hall) hall.looking = 0;
+    }
     if (this.inside) {
       if (v.speed < 0.4) return;
       const gap = Math.atan2(Math.sin(v.face - v.look), Math.cos(v.face - v.look));
@@ -192,6 +230,7 @@ export class Stage {
       return;
     }
     if (w.speed < 0.02) return;
+    this.outdoors.follow.tilt *= Math.exp(-dt * 1.5);
     const side = w.look[0] * w.face[0] + w.look[1] * w.face[1] + w.look[2] * w.face[2];
     const rate = w.route.length ? 2 : 1.5 * Math.sqrt(Math.max(0, 1 - side * side)) + 0.05;
     const k = 1 - Math.exp(-dt * rate), near = side < -0.95 && w.route.length ? dt : 0;

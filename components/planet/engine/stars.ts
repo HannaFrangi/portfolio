@@ -12,8 +12,8 @@ export function stars(n: number) {
     d.set(Math.cos(a) * r, Math.sin(a) * r, z).multiplyScalar(30);
     pos.set([d.x, d.y, d.z], i * 3);
     const big = random() ** 9;
-    color.set([...tints[i % 4].toArray(), 0.35 + random() * 0.65], i * 4);
-    size[i] = 1.3 + big * 3.4;
+    color.set([...tints[i % 4].toArray(), 0.5 + random() * 0.5], i * 4);
+    size[i] = 1.7 + big * 4.2;
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
@@ -21,8 +21,18 @@ export function stars(n: number) {
   g.setAttribute("aSize", new THREE.BufferAttribute(size, 1));
   const ratio = Math.min(2, window.devicePixelRatio || 1);
   const m = new THREE.ShaderMaterial({
-    uniforms: { uRatio: { value: ratio } },
-    vertexShader: "attribute vec4 aColor; attribute float aSize; varying vec4 vColor; uniform float uRatio; void main() { vColor = aColor; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_PointSize = aSize * uRatio; }",
+    uniforms: { uRatio: { value: ratio }, uTitle: { value: 1 }, uTall: { value: 0 } },
+    vertexShader: `
+      attribute vec4 aColor; attribute float aSize; varying vec4 vColor; uniform float uRatio, uTitle, uTall;
+      void main() {
+        vColor = aColor;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = aSize * uRatio;
+        // Behind the title's words they'd look like stray dots: above the planet on a tall screen, left of it on a wide one.
+        vec2 p = gl_Position.xy / gl_Position.w;
+        float words = mix((1.0 - smoothstep(-0.1, 0.1, p.x)) * (1.0 - smoothstep(0.55, 0.75, abs(p.y))), smoothstep(-0.05, 0.1, p.y), uTall);
+        vColor.a *= 1.0 - 0.85 * words * uTitle;
+      }`,
     fragmentShader: "varying vec4 vColor; void main() { float a = smoothstep(1.0, 0.2, length(gl_PointCoord - 0.5) * 2.0); gl_FragColor = vec4(vColor.rgb, vColor.a * a);\n#include <colorspace_fragment>\n}",
     transparent: true,
     depthWrite: false,

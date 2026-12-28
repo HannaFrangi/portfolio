@@ -19,10 +19,12 @@ import bpy
 from mathutils import Matrix, Vector, noise
 
 import devices
+import egg
 import kit
 import landmarks as lm
 import robot
 import rooms
+import sky
 from kit import cylinder, join, linear, mat, seeded, torus
 
 ARGS = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
@@ -463,7 +465,7 @@ def swap(objs, material):
             p.material_index = 0
 
 
-def export(path, objs=None):
+def export(path, objs=None, **more):
     if objs:
         select(objs)
     bpy.ops.export_scene.gltf(
@@ -476,6 +478,7 @@ def export(path, objs=None):
         export_tangents=False,
         export_cameras=False,
         export_lights=False,
+        **more,
     )
 
 
@@ -707,7 +710,32 @@ def job_rooms():
             f.write("\n")
 
 
-JOBS = {"world": job_world, "props": job_props, "clouds": job_clouds, "robot": job_robot, "devices": job_devices, "rooms": job_rooms}
+def job_sky():
+    """Clouds, balloons, an airship and birds for the walkable planet, painted in their vertices."""
+    kit.reset()
+    setup_materials()
+    kit.dome(1.0)
+    export(os.path.join(OUT, "sky.glb"), sky.build(), export_vertex_color="ACTIVE", export_active_vertex_color_when_no_material=True)
+    if "preview" in ARGS:
+        sky.show()
+        kit.dome(0.9, "#a9d3e2")
+        shot("sky", (0, -14, 0.6), (0, 0, 0.6), fov=34, size=(1500, 700), samples=48)
+
+
+def job_egg():
+    """The easter egg over the planet: a flying saucer and its cow, painted in their vertices."""
+    kit.reset()
+    setup_materials()
+    kit.dome(1.0)
+    export(os.path.join(OUT, "egg.glb"), egg.build(), export_vertex_color="ACTIVE", export_active_vertex_color_when_no_material=True)
+    if "preview" in ARGS:
+        egg.show()
+        glow_strength(1.5)
+        kit.dome(0.9, "#a9d3e2")
+        shot("egg", (0, -11, 0.2), (0, 0, 0.2), fov=26, size=(1500, 1100), samples=48)
+
+
+JOBS = {"world": job_world, "props": job_props, "clouds": job_clouds, "robot": job_robot, "devices": job_devices, "rooms": job_rooms, "sky": job_sky, "egg": job_egg}
 for job in [a for a in ARGS if a in JOBS] or JOBS:
     JOBS[job]()
     print(f"[models] {job} done", flush=True)

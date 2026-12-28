@@ -198,7 +198,9 @@ export function treeMaterial(map: THREE.Texture, sway: boolean) {
         float phase = instanceMatrix[3].x * 9.0 + instanceMatrix[3].z * 7.0;
         transformed.xz += vec2(sin(uTime * 1.3 + phase), cos(uTime * 1.05 + phase)) * transformed.y * transformed.y * 0.022;
         // one that gets between the camera and the visitor steps aside
-        transformed *= smoothstep(0.045, 0.085, distance(cameraPosition, instanceMatrix[3].xyz * 1.05));
+        vec3 crown = instanceMatrix[3].xyz * 1.05, line = uWalker * 1.03 - cameraPosition;
+        float along = clamp(dot(crown - cameraPosition, line) / dot(line, line), 0.0, 0.6);
+        transformed *= smoothstep(0.045, 0.085, distance(cameraPosition, crown)) * smoothstep(0.026, 0.055, distance(cameraPosition + line * along, crown));
       #endif`
       : "",
   });
@@ -284,8 +286,11 @@ export function airMaterial() {
   });
 }
 
-/** The sky from the ground: blue-green and cream by day, orange low down at dusk, stars at night. */
-export function skyMaterial() {
+/**
+ * The sky from the ground: blue-green and cream by day, orange low down at dusk, stars at night.
+ * Thin cloud drifts high up, and after dark there's a little green light in it.
+ */
+export function skyMaterial(low: boolean) {
   return new THREE.ShaderMaterial({
     side: THREE.BackSide,
     transparent: true,
@@ -293,10 +298,13 @@ export function skyMaterial() {
     uniforms: { ...shared, uInside: { value: 0 } },
     vertexShader: "varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * viewMatrix * vec4(position + cameraPosition, 1.0); }",
     fragmentShader: `
-      uniform vec3 uSun; uniform float uInside; varying vec3 vDir;
+      uniform vec3 uSun; uniform float uInside; uniform float uTime; varying vec3 vDir;
+      ${NOISE}
+      // where this line of sight meets a shell of radius r around the planet
+      vec3 shell(vec3 dir, float r) { float b = dot(cameraPosition, dir); return cameraPosition + dir * (-b + sqrt(max(b * b - dot(cameraPosition, cameraPosition) + r * r, 0.0))); }
       void main() {
         vec3 dir = normalize(vDir), up = normalize(cameraPosition);
-        float s = dot(up, uSun), el = dot(dir, up) + 0.3, near = max(dot(dir, uSun), 0.0);
+        float s = dot(up, uSun), rise = dot(dir, up), el = rise + sqrt(max(0.0, 1.0 - 1.0 / dot(cameraPosition, cameraPosition))), near = max(dot(dir, uSun), 0.0);
         float day = smoothstep(-0.16, 0.26, s), dusk = smoothstep(-0.42, -0.02, s) * (1.0 - smoothstep(0.12, 0.5, s));
         float low = exp(-max(el, 0.0) * 2.1);
         vec3 blue = mix(${lin("#2f8fc4")}, ${lin("#8fd6e6")}, smoothstep(1.05, 0.3, el));
@@ -305,10 +313,193 @@ export function skyMaterial() {
         float a = max(day * mix(0.9, 1.0, low), dusk * low * 0.9);
         col = mix(${lin("#16243a")}, col, clamp(a, 0.0, 1.0));
         a = max(a, 0.5 * low);
+        ${low ? "" : `
+        // thin cloud, combed out sideways; it covers the whole sky, so it has to be cheap
+        vec3 p = shell(dir, 2.1);
+        float comb = 0.5 + 0.25 * (sin(p.x * 4.1 + p.z * 9.0 + uTime * 0.01) + sin(p.y * 3.7 - p.z * 7.0));
+        vec3 strand = vec3(p.xy * 3.4, p.z * 9.0) + comb * 1.7 + vec3(0.0, uTime * 0.004, 3.0);
+        float wisp = smoothstep(0.46, 0.8, vn(strand) * 0.62 + vn(strand * 2.7) * 0.38) * smoothstep(-0.22, 0.05, rise);
+        vec3 lit = mix(${lin("#33476a")}, mix(${lin("#ff9d78")}, ${lin("#fffaf0")}, smoothstep(0.0, 0.4, s)), max(day, dusk));
+        col = mix(col, lit, wisp * mix(0.35, 0.72, day));
+        a = max(a, wisp * mix(0.3, 0.72, day));`}
+        // the northern lights: hanging curtains, only when it's properly dark
+        float dark = 1.0 - smoothstep(-0.32, -0.04, s);
+        if (dark > 0.0) {
+          vec3 q = shell(dir, 1.75);
+          float fold = ${low ? "vn" : "fbm"}(q * 1.5 + vec3(0.0, 0.0, uTime * 0.02)), curtain = abs(fract(q.z * 1.15 + fold * 1.5 + 0.2) - 0.5) * 2.0;
+          float band = pow(curtain, 4.0) * smoothstep(0.22, 0.46, vn(q * 1.3 + 4.0 + uTime * 0.012));
+          ${low ? "" : "band *= 0.65 + 0.35 * vn(vec3(q.xy * 26.0, uTime * 0.25));"}
+          band *= smoothstep(-0.27, -0.06, rise) * smoothstep(0.6, 0.12, rise) * dark;
+          vec3 glow = mix(${lin("#3fd6a0")}, ${lin("#7d8fe0")}, smoothstep(-0.12, 0.3, rise));
+          col = mix(col, glow, clamp(band * 0.8, 0.0, 1.0));
+          a = max(a, band * 0.8);
+        }
         // the sun itself
         float disc = smoothstep(0.9986, 0.9991, dot(dir, uSun)), glow = pow(near, 90.0) * 0.55 + pow(near, 12.0) * 0.16;
         col = mix(col, ${lin("#fff6df")}, clamp(disc + glow * day, 0.0, 1.0));
         gl_FragColor = vec4(col, clamp(max(a, glow * 0.8) * uInside + disc, 0.0, 1.0));
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+// ---------------------------------------------------------------- things in the sky
+
+/** White on top, blue-grey underneath, whichever way up the planet has it. The creases come from Blender. */
+export function cloudMaterial() {
+  return planetLit(new THREE.MeshLambertMaterial({ vertexColors: true, emissive: "#ffffff" }), {
+    key: "cloud",
+    vertexPars: "varying float vTop;\n",
+    vertex: "vTop = normal.y;",
+    fragmentPars: "varying float vTop;\n",
+    // Up there the sun sets later than on the ground.
+    start: "pSun += 0.32;",
+    color: `
+      float under = smoothstep(0.35, -0.6, vTop), awake = smoothstep(-0.2, 0.16, pSun);
+      diffuseColor.rgb = mix(diffuseColor.rgb, ${lin("#c9dbe6")}, under) * mix(0.2, 1.0, awake);`,
+    // Light finds its way through a cloud, so its shaded side never goes muddy.
+    emissive: `
+      vec3 dim = ${lin("#46536f", 0.6)} * (1.25 - 0.85 * under);
+      vec3 ember = mix(${lin("#ffb489", 0.62)}, ${lin("#c9788c", 0.6)}, under);
+      totalEmissiveRadiance = vColor.rgb * mix(dim, mix(ember, vec3(mix(0.76, 0.44, under)), smoothstep(0.12, 0.5, pSun)), awake);`,
+  });
+}
+
+/** Painted in its vertices, and lit enough by its own lamps to be seen in the dark. */
+export const nightlightMaterial = () =>
+  planetLit(new THREE.MeshLambertMaterial({ vertexColors: true, emissive: "#ffffff" }), {
+    key: "nightlight",
+    emissive: "totalEmissiveRadiance = diffuseColor.rgb * mix(vec3(0.42, 0.62, 0.55), vec3(0.1), smoothstep(-0.12, 0.2, pSun));",
+  });
+
+/** A column of green light with rings rising in it, or the pool it makes on the ground. */
+export function beamMaterial(pool: boolean) {
+  return new THREE.ShaderMaterial({
+    uniforms: shared,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    vertexShader: `
+      varying vec2 vUv; varying vec3 vOut, vEye;
+      void main() {
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vUv = ${pool ? "position.xz" : "uv"};
+        vOut = normalize(mat3(modelMatrix) * vec3(position.x, 0.0, position.z));
+        vEye = cameraPosition - w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader: `
+      uniform float uTime; varying vec2 vUv; varying vec3 vOut, vEye;
+      void main() {
+        ${pool ? `
+        float r = length(vUv), a = smoothstep(1.0, 0.55, r) * 0.5 + smoothstep(0.1, 0.0, abs(r - 0.8)) * 0.35;` : `
+        // thickest through the middle, gone at the edges
+        float a = pow(abs(dot(normalize(vEye), vOut)), 1.6) * 0.34;
+        a *= 0.75 + 0.55 * smoothstep(0.25, 0.0, abs(fract(vUv.y * 5.0 - uTime * 0.7) - 0.5));
+        a *= smoothstep(0.0, 0.04, vUv.y) * (0.55 + 0.7 * vUv.y);`}
+        gl_FragColor = vec4(${lin("#7dffc6")}, a);
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+/** Anything painted in its vertices. */
+export const paintedMaterial = () => planetLit(new THREE.MeshLambertMaterial({ vertexColors: true }), { key: "painted" });
+
+export function birdMaterial() {
+  return planetLit(new THREE.MeshLambertMaterial({ vertexColors: true }), {
+    key: "bird",
+    // Each one flaps to its own time, and glides now and then.
+    vertex: `
+      float beat = instanceMatrix[3].x * 41.0 + instanceMatrix[3].y * 57.0 + instanceMatrix[3].z * 35.0;
+      transformed.y += max(abs(position.x) - 0.06, 0.0) * (0.12 + sin(uTime * 8.5 + beat) * 0.55 * smoothstep(-0.5, 0.3, sin(uTime * 0.7 + beat * 0.4)));`,
+  });
+}
+
+/** Striped cloth that glows from the burner once it's dark. The basket doesn't. */
+export function balloonMaterial() {
+  return planetLit(new THREE.MeshLambertMaterial({ vertexColors: true, emissive: "#ffffff" }), {
+    key: "balloon",
+    vertexPars: "varying float vGlow;\n",
+    vertex: "vGlow = smoothstep(-0.7, -0.58, position.y) * (0.6 + 0.6 * smoothstep(0.4, -0.6, position.y));",
+    fragmentPars: "varying float vGlow;\n",
+    emissive: "totalEmissiveRadiance = diffuseColor.rgb * mix(vec3(1.0, 0.72, 0.42) * vGlow * (1.0 + 0.14 * sin(uTime * 5.0) * sin(uTime * 2.3)), vec3(0.14), smoothstep(-0.12, 0.16, pSun));",
+  });
+}
+
+const HAZE = `
+  float dayAt = smoothstep(-0.16, 0.26, dot(normalize(cameraPosition), uSun));
+  // paler by day, and lost in the haze low down
+  float clear = smoothstep(-0.34, -0.12, dot(normalize(vWorld - cameraPosition), normalize(cameraPosition)));
+`;
+
+/** A moon or a neighbouring planet: far too far away to care which side of ours is lit. */
+export function bodyMaterial(light: string, shade: string, banded: boolean) {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...shared, uInside: { value: 0 } },
+    transparent: true,
+    vertexShader: "varying vec3 vWorld; varying vec3 vN; varying vec3 vP; void main() { vP = normalize(position); vN = normalize(mat3(modelMatrix) * normal); vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }",
+    fragmentShader: `
+      uniform vec3 uSun; uniform float uInside; varying vec3 vWorld; varying vec3 vN; varying vec3 vP;
+      ${NOISE}
+      void main() {
+        ${HAZE}
+        ${banded ? `
+        float mark = smoothstep(0.35, 0.65, fbm(vec3(vP.xy * 1.6, vP.z * 6.5))) * 0.75;` : `
+        // seas, and round craters with a bright lip
+        float mark = smoothstep(0.42, 0.62, fbm(vP * 2.1 + 3.0)) * 0.6;
+        for (int i = 0; i < 9; i++) {
+          float f = float(i), z = 1.0 - (f + 0.5) / 4.5, r = sqrt(1.0 - z * z);
+          float size = 0.12 + 0.2 * fract(f * 0.618), k = distance(vP, vec3(cos(f * 2.4) * r, sin(f * 2.4) * r, z)) / size;
+          mark += (1.0 - smoothstep(0.7, 0.95, k)) * 0.4 - smoothstep(0.8, 0.98, k) * (1.0 - smoothstep(1.0, 1.25, k)) * 0.35;
+        }`}
+        vec3 col = mix(${lin(light)}, ${lin(shade)}, clamp(mark, 0.0, 1.0));
+        // Lit from the sun's side, with enough of the rest showing to read as a ball.
+        float sun = smoothstep(-0.55, 0.5, dot(vN, normalize(uSun + 0.35 * normalize(cameraPosition - vWorld))));
+        col *= mix(0.2 + 1.05 * sun, 0.8 + 0.35 * sun, dayAt);
+        float a = mix(1.0, 0.5 + 0.18 * sun, dayAt);
+        gl_FragColor = vec4(col, a * clear * uInside);
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+export function ringMaterial(color: string, shade: string, inner: number, outer: number) {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...shared, uInside: { value: 0 } },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    vertexShader: "varying vec3 vWorld; varying vec2 vP; void main() { vP = position.xy; vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }",
+    fragmentShader: `
+      uniform vec3 uSun; uniform float uInside; varying vec3 vWorld; varying vec2 vP;
+      ${NOISE}
+      void main() {
+        ${HAZE}
+        float k = (length(vP) - ${inner.toFixed(3)}) / ${(outer - inner).toFixed(3)};
+        float grooves = 0.45 + 0.55 * vn(vec3(k * 11.0, 0.5, 0.5)), gap = smoothstep(0.03, 0.06, abs(k - 0.62));
+        float a = grooves * gap * smoothstep(0.0, 0.05, k) * smoothstep(1.0, 0.9, k);
+        gl_FragColor = vec4(mix(mix(${lin(color)}, vec3(1.0, 0.95, 0.84), 0.45), ${lin(shade)}, dayAt * 0.8), a * 0.8 * clear * uInside);
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+/** A falling star: bright at the head, thinning out behind. */
+export function streakMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: { uAlpha: { value: 0 } },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: `
+      uniform float uAlpha; varying vec2 vUv;
+      void main() {
+        float w = 1.0 - abs(vUv.y - 0.5) * 2.0, a = pow(vUv.x, 2.5) * pow(max(w, 0.0), 1.5) * smoothstep(1.0, 0.985, vUv.x);
+        gl_FragColor = vec4(1.0, 0.95, 0.86, a * uAlpha);
         #include <colorspace_fragment>
       }`,
   });

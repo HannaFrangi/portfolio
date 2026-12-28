@@ -78,7 +78,7 @@ const spot = (p: Place, x: number, z: number): V3 => {
 };
 export const doorOf = (p: Place) => spot(p, p.door, p.walls.front + BODY + 0.004);
 /** The point in front of the door, clear of the walls. */
-const gateOf = (p: Place) => spot(p, p.door, p.pad + 0.02);
+export const gateOf = (p: Place) => spot(p, p.door, p.pad + 0.02);
 
 /** Stops at walls, water and trunks, and slides along them. */
 export function pushOut(d: V3): V3 {
@@ -133,6 +133,7 @@ export type Steer = { x: number; y: number; run: boolean };
 
 export const WALK = 0.125;
 export const RUN = 0.24;
+const FLY = 0.42;
 
 export function newWalker(): Walker {
   // On the road, a short walk before RoboStars, with the first building just over the horizon.
@@ -229,6 +230,23 @@ export function walk(w: Walker, s: Steer, dt: number) {
   w.look = flat(next, w.look);
   w.stride += moved;
   return moved;
+}
+
+/** The same, up in the air: faster, straight over everything, and slow to turn. */
+export function fly(w: Walker, s: Steer, dt: number) {
+  const push = Math.min(1, Math.hypot(s.x, s.y));
+  if (push > 0.1) halt(w);
+  const goal = w.route.at(-1), left = goal ? angle(w.d, goal) : 0;
+  if (goal && left < 0.03) w.route = [];
+  const want = w.route.length ? Math.min(FLY, 0.05 + left * 1.6) : push > 0.1 ? (s.run ? FLY * 1.8 : FLY) * push : 0;
+  w.speed += (want - w.speed) * (1 - Math.exp(-dt * 2.4));
+  if (w.speed < 0.002) return void (w.speed = 0);
+  const heading = w.route.length ? towards(w.d, goal!) : push > 0.1 ? turned(w.d, w.look, Math.atan2(s.x, s.y)) : w.face;
+  w.face = flat(w.d, blend(w.face, heading, 1 - Math.exp(-dt * 3.2)));
+  const next = step(w.d, w.face, w.speed * dt);
+  w.look = flat(next, w.look);
+  w.face = flat(next, w.face);
+  w.d = next;
 }
 
 /** Between two directions; if they're opposite, go round one side instead of standing still. */

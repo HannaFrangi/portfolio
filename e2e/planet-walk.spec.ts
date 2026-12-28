@@ -136,4 +136,56 @@ test.describe("walking on the planet", () => {
       expect(OUTDOORS[id]!.links!.length).toBeGreaterThan(0);
     }
   });
+
+  test("the saucer takes whoever finds it, and always lets them out somewhere they can stand", () => {
+    const visit = new Stroll(), run = (seconds: number, until = () => false) => {
+      for (let t = 0; t < seconds && !until(); t += DT) visit.tick(DT);
+    };
+    const home = visit.saucer.d;
+    visit.start();
+    // Nothing happens there until it has loaded.
+    visit.walkTo(home);
+    run(20);
+    expect(visit.view.ride).toBeNull();
+    visit.saucer.here = true;
+    run(4, () => visit.view.ride === "fly");
+    expect(visit.view.ride).toBe("fly");
+
+    let a = 3;
+    const random = () => (a = (a * 16807) % 2147483647) / 2147483647;
+    for (let trip = 0; trip < 60; trip++) {
+      visit.push({ x: random() * 2 - 1, y: random() * 2 - 1, run: random() < 0.5 });
+      run(1 + random() * 6);
+      visit.push(STILL);
+      visit.land();
+      run(3, () => !visit.view.ride);
+      expect(visit.view.ride).toBeNull();
+      expect(stuckIn(visit.walker.d), `trip ${trip}`).toBeNull();
+      expect(angle(pushOut(visit.walker.d), visit.walker.d), `trip ${trip}`).toBeLessThan(0.002);
+      // It leaves them alone, and goes home by itself.
+      run(30);
+      expect(visit.view.ride).toBeNull();
+      expect(angle(visit.saucer.d, home), `trip ${trip}`).toBeLessThan(0.01);
+      visit.walker.d = home;
+      visit.saucer.ready = true;
+      run(4, () => visit.view.ride === "fly");
+      expect(visit.view.ride).toBe("fly");
+    }
+  });
+
+  test("the saucer drops people off at any place on the list", () => {
+    for (const p of PLACES) {
+      const visit = new Stroll();
+      visit.start();
+      visit.saucer.here = true;
+      visit.walker.d = visit.saucer.d;
+      for (let t = 0; t < 4; t += DT) visit.tick(DT);
+      expect(visit.view.ride).toBe("fly");
+      visit.goTo(p.id);
+      const there = () => (p.inside ? visit.view.room === p.id : visit.view.at === p.id && !visit.view.ride);
+      for (let t = 0; t < 30 && !there(); t += DT) visit.tick(DT);
+      expect(there(), p.id).toBe(true);
+      expect(visit.view.ride).toBeNull();
+    }
+  });
 });

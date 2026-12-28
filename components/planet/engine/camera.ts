@@ -6,6 +6,8 @@ import { flat, floor, local, turned, type Walker } from "@/lib/planet/walk";
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (2 - 2 * t) ** 3 / 2);
 const SWOOP = 3.4; // seconds from space down to the road
 const FAR_OUT = 3.6;
+const HIGH = 0.29; // up in the air
+const ACROSS = new THREE.Vector3(1, 0, 0);
 
 /** Would a camera here be inside a building? */
 const walled = (d: V3) =>
@@ -26,6 +28,10 @@ export class Follow {
   /** How far behind the walker, and how far up it looks (for the rocket). */
   reach = 0.17;
   lift = 0;
+  /** Looking up (+) or down (-), in radians, when the mouse is the camera. */
+  tilt = 0;
+  /** 0 on the ground, 1 while something is carrying the walker through the air. */
+  aloft = 0;
   private landing = false;
   private near = 0.17;
   private high = 0;
@@ -37,6 +43,7 @@ export class Follow {
   private a = new THREE.Vector3();
   private b = new THREE.Vector3();
   private c = new THREE.Vector3();
+  private turn = new THREE.Quaternion();
 
   constructor(private reduced: boolean) {}
 
@@ -65,17 +72,28 @@ export class Follow {
     // -- on the ground: as far back as there's room for
     const back: V3 = [-w.look[0], -w.look[1], -w.look[2]];
     let free = 0.045;
-    while (free < this.reach && !walled(step(w.d, back, free + 0.012))) free += 0.012;
-    this.near += (Math.min(free, this.reach) - this.near) * (1 - Math.exp(-dt * (free < this.near ? 14 : 3)));
-    const ground = floor(w.d);
+    const { aloft } = this, reach = this.reach * (1 + aloft * 1.15);
+    while (free < reach && (aloft > 0.5 || !walled(step(w.d, back, free + 0.012)))) free += 0.012;
+    this.near += (Math.min(free, reach) - this.near) * (1 - Math.exp(-dt * (free < this.near && !aloft ? 14 : 3)));
+    const ground = floor(w.d) * (1 - aloft) + HIGH * aloft;
     this.high += (ground - this.high) * (1 - Math.exp(-dt * 8));
     this.lifted += (this.lift - this.lifted) * (1 - Math.exp(-dt * 1.6));
-    const d = step(w.d, back, this.near);
-    const eye = Math.max(floor(d) + 0.022, this.high + 0.046 + this.near * 0.27 - this.lifted * 0.03);
+    let d = step(w.d, back, this.near);
+    let eye = Math.max(floor(d) + 0.022, this.high + 0.046 + this.near * 0.27 - this.lifted * 0.03);
     a.set(d[0], d[1], d[2]).multiplyScalar(1 + eye);
     b.set(w.d[0], w.d[1], w.d[2]).multiplyScalar(1 + this.high + 0.036 + this.lifted * 0.24).addScaledVector(c.set(w.look[0], w.look[1], w.look[2]), 0.06);
     c.set(w.d[0], w.d[1], w.d[2]);
     this.q.setFromRotationMatrix(this.m.lookAt(a, b, c));
+    // From the air the planet is the thing to see, so there it starts out looking down.
+    const tilt = Math.max(-1.05, this.tilt - 0.52 * aloft);
+    if (tilt) {
+      // Round the walker's head and back down to the grass, where it stops and only the view goes on up.
+      const head = this.high + 0.036, far = Math.hypot(this.near, eye - head), up = Math.atan2(eye - head, this.near) - tilt;
+      d = step(w.d, back, far * Math.cos(up));
+      eye = Math.max(floor(d) + 0.026, head + far * Math.sin(up));
+      a.set(d[0], d[1], d[2]).multiplyScalar(1 + eye);
+      this.q.multiply(this.turn.setFromAxisAngle(ACROSS, tilt));
+    }
 
     if (k < 1) {
       // -- in space: over the front of the planet, rocking gently

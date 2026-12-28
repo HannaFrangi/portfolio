@@ -109,6 +109,16 @@ export class Sound {
     else if (m === "launch") {
       this.noise({ from: 120, to: 900, long: 6, loud: 0.8 });
       [0, 3, 5, 7, 8, 10].forEach((n, i) => this.ping(note(n), { at: 1.6 + i * 0.22, long: 1.6, loud: 0.18, type: "triangle" }));
+    } else if (m === "moo") {
+      this.ping(138, { type: "sawtooth", long: 0.5, loud: 0.05, to: 172 });
+      this.ping(170, { type: "sawtooth", long: 1.1, loud: 0.055, to: 112, at: 0.3 });
+    } else if (m === "beam" || m === "drop") {
+      // A wobbly slide, up on the way in and down on the way out.
+      const n = m === "beam" ? 13 : 9;
+      for (let i = 0; i < n; i++) {
+        const k = m === "beam" ? i : n - i, f = 210 * 1.13 ** k;
+        this.ping(f, { at: i * 0.18, long: 0.3, loud: 0.07, to: f * (i % 2 ? 1.16 : 0.92) });
+      }
     }
   };
 

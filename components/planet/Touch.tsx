@@ -1,28 +1,33 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { PLACES } from "@/lib/planet/places";
+import { canHold, held, hold, justFreed, onHold } from "./mouse";
 import type { Running } from "./PlanetWalk";
 
 const STICK = 58; // pixels from the middle to full speed
+const TURN = 0.0024; // radians for each pixel the mouse moves
 
 /**
- * Walking by keyboard, mouse and finger. A mouse drag looks round; a finger drag is a joystick that
- * appears wherever it lands. A tap or click with no drag walks to that spot.
+ * Walking by keyboard, mouse and finger. On a computer the mouse is the camera and a click goes to
+ * whatever the dot is on; while it's free (Esc), dragging looks round and a click takes it again. A finger
+ * drag is a joystick that appears wherever it lands, and a tap walks to that spot.
  */
 export default function Touch({ visit, stage }: Pick<Running, "visit" | "stage">) {
   const pad = useRef<HTMLDivElement>(null);
   const stick = useRef<HTMLDivElement>(null);
+  const aim = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const el = pad.current!, knob = stick.current!;
-    const held = new Set<string>();
+    const el = pad.current!, knob = stick.current!, dot = aim.current!, { canvas } = stage;
+    const keys = new Set<string>();
     let finger: { x: number; y: number } = { x: 0, y: 0 };
     const KEYS: Record<string, [number, number]> = {
       ArrowUp: [0, 1], KeyW: [0, 1], ArrowDown: [0, -1], KeyS: [0, -1], ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0],
     };
     const steer = (run = false) => {
       let x = finger.x, y = finger.y;
-      for (const k of held) {
+      for (const k of keys) {
         x += KEYS[k][0];
         y += KEYS[k][1];
       }
@@ -30,19 +35,23 @@ export default function Touch({ visit, stage }: Pick<Running, "visit" | "stage">
     };
     const down = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key === "Escape") return visit.leave();
+      if (e.key === "Escape") return held() || justFreed(e.timeStamp) ? undefined : visit.leave();
+      if (e.repeat && !KEYS[e.code]) return;
+      if (e.code === "KeyE") return visit.onward();
+      const place = /^Digit\d$/.test(e.code) && PLACES[Number(e.code[5]) - 1];
+      if (place) return visit.goTo(place.id);
       if (KEYS[e.code]) {
         e.preventDefault();
-        held.add(e.code);
+        keys.add(e.code);
       } else if (e.key !== "Shift") return;
       steer(e.shiftKey);
     };
     const up = (e: KeyboardEvent) => {
-      held.delete(e.code);
+      keys.delete(e.code);
       steer(e.shiftKey);
     };
     const drop = () => {
-      held.clear();
+      keys.clear();
       finger = { x: 0, y: 0 };
       knob.hidden = true;
       steer();
@@ -78,7 +87,12 @@ export default function Touch({ visit, stage }: Pick<Running, "visit" | "stage">
     };
     const lift = (e: PointerEvent) => {
       if (!from || e.pointerId !== from.id) return;
-      if (!from.moved && e.type === "pointerup") stage.tap(e.clientX, e.clientY);
+      if (!from.moved && e.type === "pointerup") {
+        const { clientX: x, clientY: y } = e, take = from.mouse && canHold();
+        // Taking the mouse back shouldn't send anyone walking, unless the click was on something.
+        if (!take || stage.hot(x, y)) stage.tap(x, y);
+        if (take) hold(canvas);
+      }
       from = null;
       el.dataset.over = "";
       drop();
@@ -87,6 +101,27 @@ export default function Touch({ visit, stage }: Pick<Running, "visit" | "stage">
       e.preventDefault();
       stage.zoom(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.002));
     };
+
+    // -- while the mouse is the camera, everything it does goes to the canvas
+    let look = 0;
+    const turn = (e: MouseEvent) => {
+      if (!held()) return;
+      // Some browsers throw in a wild jump now and then.
+      const far = (n: number) => Math.max(-240, Math.min(240, n)) * TURN;
+      stage.turn(far(e.movementX), -far(e.movementY));
+    };
+    const click = (e: MouseEvent) => held() && !e.button && stage.tap(...stage.aim());
+    const change = () => {
+      stage.steerByMouse(held());
+      dot.hidden = !held();
+      window.clearInterval(look);
+      if (held()) look = window.setInterval(() => (dot.dataset.over = stage.hot(...stage.aim()) ? "thing" : ""), 120);
+    };
+    const letGo = onHold(change);
+    change();
+    canvas.addEventListener("mousemove", turn);
+    canvas.addEventListener("mousedown", click);
+    canvas.addEventListener("wheel", wheel, { passive: false });
 
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
@@ -98,6 +133,11 @@ export default function Touch({ visit, stage }: Pick<Running, "visit" | "stage">
     el.addEventListener("wheel", wheel, { passive: false });
     el.focus({ preventScroll: true });
     return () => {
+      letGo();
+      window.clearInterval(look);
+      canvas.removeEventListener("mousemove", turn);
+      canvas.removeEventListener("mousedown", click);
+      canvas.removeEventListener("wheel", wheel);
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
       window.removeEventListener("blur", drop);
@@ -115,6 +155,7 @@ export default function Touch({ visit, stage }: Pick<Running, "visit" | "stage">
       <div ref={stick} className="planet-stick" hidden>
         <i />
       </div>
+      <div ref={aim} className="planet-aim" hidden />
     </>
   );
 }
