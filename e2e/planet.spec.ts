@@ -6,9 +6,12 @@ const start = async (page: Page) => {
   await page.getByRole("button", { name: "Start walking" }).click({ timeout: 30_000 });
   await expect(page.locator(".planet-walk")).toHaveAttribute("data-state", "walking");
 };
+/** On a computer the walk starts with the mouse as the camera. This is what Esc does. */
+const freeMouse = (page: Page) => page.evaluate(() => document.exitPointerLock());
 /** Sends the robot to a place and takes the shortcut in. */
 const visit = async (page: Page, name: string, phone: boolean) => {
   if (phone) await page.getByRole("button", { name: "Places", exact: true }).click();
+  else await freeMouse(page);
   await page.getByRole("navigation", { name: "Places" }).getByRole("button", { name }).click();
   await page.getByRole("button", { name: "Skip the walk" }).click();
 };
@@ -19,6 +22,8 @@ test.describe("the planet", () => {
     test.slow();
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
+    // Three.js reports a broken shader or model here and carries on without it.
+    page.on("console", (m) => m.type() === "error" && /THREE|WebGL|GLSL/.test(m.text()) && errors.push(m.text()));
     await start(page);
     await visit(page, "RoboStars", testInfo.project.name === "phone");
     const card = page.locator(".planet-card");
@@ -34,7 +39,7 @@ test.describe("the planet", () => {
 
   test("walks with the keyboard, and with a finger on a phone", async ({ page }, testInfo) => {
     await start(page);
-    const hint = page.getByText(/^(Walk with the arrow keys|Drag to walk)/);
+    const hint = page.getByText(/^(Walk with WASD|Drag to walk)/);
     await expect(hint).toBeVisible();
     if (testInfo.project.name === "phone") {
       const { width, height } = page.viewportSize()!;
@@ -52,6 +57,56 @@ test.describe("the planet", () => {
       await expect(hint).toBeHidden({ timeout: 15_000 });
       await page.keyboard.up("ArrowUp");
     }
+  });
+
+  test("the mouse is the camera on a computer, until Esc", async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name === "phone", "there's no mouse on a phone");
+    await start(page);
+    const held = () => page.evaluate(() => document.pointerLockElement?.className ?? null);
+    await expect.poll(held).toBe("planet-canvas");
+    const tag = page.locator('.planet-tags [data-id="robostars"]');
+    await expect(tag).toBeVisible({ timeout: 20_000 });
+    // Looking away takes the building out of view, and it stays that way: nothing turns the camera back.
+    await page.mouse.move(400, 400);
+    await page.mouse.move(400, 100, { steps: 6 });
+    await page.mouse.move(1200, 100, { steps: 12 });
+    await expect(tag).toBeHidden();
+    // The keys do what can't be clicked now.
+    await page.keyboard.press("1");
+    await expect(page.getByText("Walking to RoboStars")).toBeVisible();
+    await page.keyboard.press("e");
+    await expect(page.getByRole("button", { name: "Back outside" })).toBeVisible({ timeout: 20_000 });
+    // In some browsers the Esc that frees the mouse reaches the page as well. It isn't meant for the room.
+    await page.evaluate(
+      () =>
+        new Promise<void>((done) => {
+          const esc = () => {
+            window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+            done();
+          };
+          document.addEventListener("pointerlockchange", esc, { once: true });
+          document.exitPointerLock();
+        }),
+    );
+    await expect.poll(held).toBeNull();
+    await page.waitForTimeout(1000);
+    await expect(page.getByRole("button", { name: "Back outside" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Back outside" })).toBeHidden({ timeout: 20_000 });
+  });
+
+  test("something is out there on the dark side", async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name === "phone", "it's a long way to drag a finger");
+    test.slow();
+    await start(page);
+    await page.keyboard.down("Shift");
+    await page.keyboard.down("a");
+    const down = page.getByRole("button", { name: "Beam me down" });
+    await expect(down).toBeVisible({ timeout: 80_000 });
+    await page.keyboard.up("a");
+    await page.keyboard.up("Shift");
+    await page.keyboard.press("e");
+    await expect(down).toBeHidden({ timeout: 20_000 });
   });
 
   test("the rocket is where you write to Hanna", async ({ page }, testInfo) => {

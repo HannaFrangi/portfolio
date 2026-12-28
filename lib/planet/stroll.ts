@@ -1,9 +1,9 @@
-import { angle, type V3 } from "./ground";
-import { PLACES, type PlaceId } from "./places";
+import { angle, at as spotAt, smooth, step as along, towards, type V3 } from "./ground";
+import { PLACES, placeOf, type PlaceId } from "./places";
 import { headFor, leaving, newVisitor, roomOf, stopAt, walkInside, type RoomId, type RoomPlan, type Visitor } from "./rooms";
-import { halt, neighbours, newWalker, placeAt, sendTo, sendToPoint, standOutside, stroll, walk, type Neighbour, type Steer, type Walker } from "./walk";
+import { TREES, flat, fly, gateOf, halt, neighbours, newWalker, placeAt, pushOut, sendTo, sendToPoint, standOutside, stroll, walk, type Neighbour, type Steer, type Walker } from "./walk";
 
-export type Moment = "step" | "door" | "meet" | "stop" | "launch";
+export type Moment = "step" | "door" | "meet" | "stop" | "launch" | "moo" | "beam" | "drop";
 
 /** What the page needs to redraw for. Everything that changes every frame stays out of it. */
 export type View = {
@@ -19,7 +19,15 @@ export type View = {
   dark: boolean;
   seen: readonly PlaceId[];
   moved: boolean;
+  /** Carried off, flying, or on the way down again. */
+  ride: Ride["phase"] | null;
 };
+
+type Ride = { phase: "up" | "fly" | "down"; t: number; to?: V3 };
+const UP = 2.6, DOWN = 1.7; // seconds in the beam
+/** On the dark side, a long way from any road. */
+const HIDEOUT = spotAt(-28, -40);
+const HOME = { d: HIDEOUT, face: towards(HIDEOUT, [0, 0, 1]), speed: 0, ready: true, idle: 0 };
 
 const FADE = 0.42; // seconds; matches .planet-dark in planet.css
 
@@ -31,7 +39,10 @@ export class Stroll {
   plan: RoomPlan | null = null;
   private steer: Steer = { x: 0, y: 0, run: false };
   time = 0;
-  view: View = { started: false, room: null, stop: null, at: null, heading: null, dark: false, seen: [], moved: false };
+  view: View = { started: false, room: null, stop: null, at: null, heading: null, dark: false, seen: [], moved: false, ride: null };
+  /** Nobody mentions it. `here` once it's loaded, `ready` when it will take someone. */
+  saucer = { ...HOME, here: false, heard: false };
+  ride: Ride | null = null;
   /** Can this room be drawn yet? The walk waits in the dark until it can. */
   ready: (id: RoomId) => boolean = () => true;
   private pending: { run: () => void; t: number; room: RoomId | null } | null = null;
@@ -73,6 +84,12 @@ export class Stroll {
   goTo(id: PlaceId) {
     const { room } = this.view;
     if (this.pending || room === id) return;
+    if (this.ride) {
+      // It'll drop them off there.
+      this.walker.route = [gateOf(placeOf(id))];
+      this.walker.heading = id;
+      return this.set({ heading: id });
+    }
     const go = () => sendTo(this.walker, id);
     if (room) this.leave(go);
     else go();
@@ -81,6 +98,7 @@ export class Stroll {
   /** For people in a hurry: straight through the door. */
   jumpTo(id: PlaceId) {
     if (this.pending) return;
+    if (this.ride) this.alight();
     if (roomOf(id)) return this.enter(id as RoomId);
     this.change(null, () => {
       this.plan = null;
@@ -105,6 +123,15 @@ export class Stroll {
     else if (by > 0) headFor(plan, v, 0, -99);
   }
 
+  /** Whatever the orange button does right now. */
+  onward() {
+    const { room, heading, dark, ride } = this.view;
+    if (dark) return;
+    if (ride === "fly") return this.land();
+    if (room) this.step(1);
+    else if (heading) this.jumpTo(heading);
+  }
+
   private change(room: RoomId | null, run: () => void) {
     this.pending = { run, t: 0, room };
     this.set({ dark: true });
@@ -116,6 +143,8 @@ export class Stroll {
       this.plan = roomOf(id);
       this.visitor = newVisitor();
       standOutside(this.walker, id);
+      // It doesn't wait at the door.
+      Object.assign(this.saucer, HOME);
       const { seen } = this.view;
       this.set({ room: id, stop: null, at: null, heading: null, seen: seen.includes(id) ? seen : [...seen, id] });
     });
@@ -161,7 +190,9 @@ export class Stroll {
       return;
     }
 
+    if (this.ride) return this.carry(this.ride, steer, dt);
     walk(walker, steer, dt);
+    this.saucerWaits(dt);
     this.footstep(walker.stride / 0.026);
     if (stroll(this.neighbours, walker, this.time, dt) && this.view.started) this.say("meet");
     if (!this.view.started) return;
@@ -176,6 +207,92 @@ export class Stroll {
     // Arrived where it was sent, unless it's still on the way past.
     if (at && walker.heading === at && angle(walker.d, PLACES.find((o) => o.id === at)!.d) < 0.075) halt(walker);
     this.set({ at, heading: walker.heading });
+  }
+
+  // ---------------------------------------------------------------- the saucer
+
+  /** How far up the visitor is: 0 on the ground, 1 aboard. */
+  get aloft() {
+    const { ride } = this;
+    return !ride ? 0 : ride.phase === "fly" ? 1 : ride.phase === "up" ? smooth(0.15, UP, ride.t) : 1 - smooth(0, DOWN, ride.t);
+  }
+  /** Back to the ground, wherever that is. */
+  land() {
+    if (this.ride?.phase !== "fly") return;
+    let to = this.walker.d;
+    // Somewhere open, or the first thing they see is the back of a tree.
+    for (let i = 0; i < 8; i++) {
+      const near = TREES.find((t) => angle(t.d, to) < 0.075);
+      to = pushOut(near ? along(near.d, towards(near.d, to), 0.08) : to);
+    }
+    this.ride = { phase: "down", t: 0, to };
+    this.walker.speed = 0;
+    this.set({ ride: "down" });
+    this.say("drop");
+  }
+  private alight() {
+    this.ride = null;
+    this.saucer.ready = false;
+    this.saucer.idle = 0;
+    this.set({ ride: null });
+  }
+
+  private saucerWaits(dt: number) {
+    const { saucer: s, walker: w } = this, far = angle(s.d, w.d), home = angle(s.d, HIDEOUT);
+    if (!s.here || !this.view.started) return;
+    if (far > 0.075) s.ready = true;
+    // Left somewhere, it goes back after a while.
+    s.idle += dt;
+    const back = home > 0.004 && s.idle > 7;
+    s.speed += ((back ? Math.min(0.5, 0.02 + home) : 0) - s.speed) * (1 - Math.exp(-dt * 1.5));
+    if (back) {
+      const way = towards(s.d, HIDEOUT);
+      s.d = along(s.d, way, Math.min(home, s.speed * dt));
+      s.face = towards(s.d, HIDEOUT);
+      if (home < 0.006) s.face = HOME.face;
+    }
+    if (far < 0.3 && !s.heard) this.say("moo");
+    s.heard = far < 0.3;
+    if (back || !s.ready || far > 0.03) return;
+    halt(w);
+    w.speed = 0;
+    this.ride = { phase: "up", t: 0 };
+    this.set({ ride: "up", moved: true, at: null, heading: null });
+    this.say("beam");
+  }
+
+  private carry(ride: Ride, steer: Steer, dt: number) {
+    const { walker: w, saucer: s } = this;
+    ride.t += dt;
+    const drift = (to: V3) => {
+      w.d = along(w.d, towards(w.d, to), angle(w.d, to) * (1 - Math.exp(-dt * 4)));
+      w.look = flat(w.d, w.look);
+      w.face = flat(w.d, w.face);
+    };
+    if (ride.phase === "up") {
+      drift(s.d);
+      if (ride.t > UP) {
+        this.ride = { phase: "fly", t: 0 };
+        w.face = s.face;
+        this.set({ ride: "fly" });
+      }
+    } else if (ride.phase === "fly") {
+      const { heading } = w;
+      fly(w, steer, dt);
+      s.d = w.d;
+      s.face = w.face;
+      if (heading && !w.route.length && w.heading) this.land();
+      this.set({ heading: w.heading });
+    } else {
+      drift(ride.to!);
+      s.d = w.d;
+      if (ride.t > DOWN) {
+        const { heading } = w;
+        this.alight();
+        if (heading) sendTo(w, heading);
+      }
+    }
+    stroll(this.neighbours, w, this.time, dt);
   }
 
   private footstep(n: number) {

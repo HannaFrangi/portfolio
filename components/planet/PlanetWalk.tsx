@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { getQuality } from "@/lib/quality";
 import { Stroll } from "@/lib/planet/stroll";
 import type { Stage } from "./engine/stage";
 import Hud from "./Hud";
+import { canHold, hold } from "./mouse";
 import { Sound } from "./sound";
 import "./planet.css";
 
@@ -79,8 +80,10 @@ export default function PlanetWalk() {
     return () => window.removeEventListener("resize", place);
   }, [running]);
 
-  const start = () => {
+  const start = (e: MouseEvent) => {
     if (!running) return;
+    // Pressed with a mouse, not from the keyboard.
+    if (e.detail > 0 && canHold()) hold(running.stage.canvas);
     running.sound.wake();
     running.stage.outdoors.follow.land();
     running.visit.start();

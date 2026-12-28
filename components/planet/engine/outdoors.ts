@@ -5,8 +5,10 @@ import type { Stroll } from "@/lib/planet/stroll";
 import { TREES, floor, open } from "@/lib/planet/walk";
 import { Bot, type BotLook } from "./bot";
 import { Follow } from "./camera";
-import { Crowd, Flowers, LAMPS, Particles, Robots, buildGrass, buildGround, meshNamed, plain, puff, stand, v, type Assets } from "./parts";
+import { Crowd, Flowers, LAMPS, Particles, Robots, buildGrass, buildGround, meshNamed, plain, stand, v, type Assets } from "./parts";
 import { airMaterial, paintMaterial, paneMaterial, planetLit, shared, skyMaterial, spaceMaterial, treeMaterial, waterMaterial } from "./shade";
+import { Saucer } from "./saucer";
+import { Heavens } from "./sky";
 import { stars } from "./stars";
 
 const DAY = 300; // seconds
@@ -30,7 +32,10 @@ export class Outdoors {
   private sky: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   private robots: Robots;
   private bot: Bot;
-  private clouds: Crowd;
+  private stars: ReturnType<typeof stars>;
+  private heavens: Heavens;
+  private saucer: Saucer;
+  private lifted = new Map<number, number>();
   private dust = new Particles(420, false);
   private light = new Particles(260, true);
   private moving: Record<string, THREE.Object3D | undefined> = {};
@@ -60,12 +65,13 @@ export class Outdoors {
 
     const space = new THREE.Mesh(new THREE.SphereGeometry(40, 32, 16), spaceMaterial());
     space.renderOrder = -10;
-    this.sky = new THREE.Mesh(new THREE.SphereGeometry(20, 48, 32), skyMaterial());
+    this.sky = new THREE.Mesh(new THREE.SphereGeometry(20, 48, 32), skyMaterial(low));
     this.sky.renderOrder = -8;
     this.sky.frustumCulled = false;
     this.air = new THREE.Mesh(new THREE.SphereGeometry(1.24, 64, 48), airMaterial());
     this.air.renderOrder = 4;
-    scene.add(space, stars(low ? 700 : 1500), this.sky, this.air, buildGround(low));
+    this.stars = stars(low ? 1100 : 2600);
+    scene.add(space, this.stars, this.sky, this.air, buildGround(low));
 
     const water = new THREE.Mesh(plain(meshNamed(assets.world, "water")!), waterMaterial());
     water.renderOrder = 2;
@@ -101,9 +107,9 @@ export class Outdoors {
     for (const p of this.robots.parts) scene.add(p.crowd.mesh);
     this.bot = new Bot(assets.robot, look, true);
     this.bot.group.matrixAutoUpdate = false;
-    this.clouds = new Crowd(puff(), planetLit(new THREE.MeshLambertMaterial({ color: "#fffaf0", transparent: true, opacity: 0.95 })), 14);
-    this.clouds.mesh.renderOrder = 5;
-    scene.add(this.bot.group, this.flowers.mesh, this.clouds.mesh, this.dust.points, this.light.points);
+    this.heavens = new Heavens(assets, opts);
+    this.saucer = new Saucer(reduced);
+    scene.add(this.bot.group, this.flowers.mesh, this.heavens.group, this.saucer.group, this.dust.points, this.light.points);
   }
 
   private addBuildings({ world, paint, paintNight }: Assets) {
@@ -139,7 +145,7 @@ export class Outdoors {
   // ---------------------------------------------------------------- pointing
 
   /** What a tap here means: a place to walk to, or a neighbour to greet. */
-  pick(x: number, y: number): { place: PlaceId } | { ground: V3 } | { neighbour: number } | null {
+  pick(x: number, y: number): { place: PlaceId } | { ground: V3 } | { neighbour: number } | { saucer: V3 } | null {
     const { raycaster: ray, p } = this;
     ray.setFromCamera(new THREE.Vector2(x, y), this.follow.camera);
     let best: PlaceId | null = null, near = Infinity;
@@ -153,6 +159,8 @@ export class Outdoors {
       const hit = ray.ray.intersectSphere(new THREE.Sphere(v(n.d).multiplyScalar(1.02), 0.026), p);
       if (hit && hit.distanceTo(this.follow.camera.position) < Math.min(near, 0.8)) return { neighbour: n.id };
     }
+    const { saucer, ride } = this.visit;
+    if (saucer.here && !ride && ray.ray.intersectSphere(new THREE.Sphere(v(saucer.d).multiplyScalar(1.17), 0.08), p) && p.distanceTo(this.follow.camera.position) < near && this.follow.sees(p)) return { saucer: saucer.d };
     const ground = ray.ray.intersectSphere(new THREE.Sphere(new THREE.Vector3(), 1.002), p);
     if (best && !(ground && ground.distanceTo(this.follow.camera.position) < near - 0.02)) return { place: best };
     return ground ? { ground: unit([ground.x, ground.y, ground.z]) } : null;
@@ -192,7 +200,7 @@ export class Outdoors {
     // -- the sun goes round, so every place gets its own morning and night
     const lon = 0.55 + (t / DAY) * Math.PI * 2;
     const sun = shared.uSun.value.set(Math.sin(lon), Math.cos(lon), 0.62).normalize();
-    shared.uWalker.value.set(...w.d).multiplyScalar(1 + floor(w.d));
+    shared.uWalker.value.set(...w.d).multiplyScalar(1 + floor(w.d) + follow.aloft * 0.32);
     // Sharp shadows where the visitor is, coarser ones for the whole planet.
     const wide = 0.42 + 0.95 * smooth(0.3, 1.6, up), c = this.sun.shadow.camera;
     this.sun.target.position.copy(shared.uWalker.value).multiplyScalar(1 - smooth(0.3, 1.6, up));
@@ -203,19 +211,24 @@ export class Outdoors {
       c.updateProjectionMatrix();
     }
 
-    const inside = 1 - smooth(0.12, 0.75, up);
+    // Flying is still under the same sky; only the view from space is without one.
+    const inside = Math.max(1 - smooth(0.12, 0.75, up), smooth(0, 0.4, follow.aloft));
     this.sky.material.uniforms.uInside.value = this.air.material.uniforms.uInside.value = inside;
     this.sky.visible = inside > 0.001;
+    this.stars.material.uniforms.uTitle.value = 1 - follow.k;
+    this.stars.material.uniforms.uTall.value = follow.camera.aspect < 1 ? 1 : 0;
     this.air.visible = inside < 0.999;
     for (const g of this.grass) g.mesh.visible = up < 1.4 && angle(g.d, w.d) < 0.86;
 
     // -- the visitor
-    this.walking += ((w.speed > 0.01 ? 1 : 0) - this.walking) * (1 - Math.exp(-dt * 10));
-    const wave = visit.view.started ? 0 : 1;
-    stand(this.bot.group.matrix, w.d, w.face, BOT, floor(w.d));
+    const { ride } = visit;
+    this.saucer.update(t, dt, visit, follow, this.light);
+    this.walking += ((w.speed > 0.01 && !ride ? 1 : 0) - this.walking) * (1 - Math.exp(-dt * 10));
+    const wave = visit.view.started && !ride ? 0 : 1;
+    if (!this.saucer.passenger(this.bot.group.matrix, visit, t, BOT)) stand(this.bot.group.matrix, w.d, w.face, BOT, floor(w.d));
     this.bot.group.matrixWorldNeedsUpdate = true;
     this.bot.update(t, dt, { stride: w.stride * 120, walking: this.walking, waving: wave });
-    if (angle(w.d, this.lastFlower) > 0.013) {
+    if (!ride && angle(w.d, this.lastFlower) > 0.013) {
       this.lastFlower = w.d;
       const side = unit(cross(w.d, w.face));
       for (const s of [-1, 1]) this.flowers.add(step(w.d, [side[0] * s, side[1] * s, side[2] * s], 0.014 + Math.random() * 0.03), t);
@@ -224,23 +237,16 @@ export class Outdoors {
 
     // -- the neighbours
     this.robots.begin();
-    for (const n of visit.neighbours) this.robots.add(stand(m, n.d, n.face, BOT * 0.92, floor(n.d)), n.id, t, n.stride * 130, n.wait > 0 ? 0 : 1, n.cheer);
+    for (const n of visit.neighbours) {
+      // Whoever is under the saucer when it flies over comes along for a moment.
+      const was = this.lifted.get(n.id) ?? 0, taken = ride?.phase === "fly" && angle(n.d, visit.saucer.d) < 0.045 ? 1 : 0;
+      const up = was + (taken - was) * (1 - Math.exp(-dt * (taken ? 5 : 2.2)));
+      this.lifted.set(n.id, up);
+      this.robots.add(stand(m, n.d, n.face, BOT * 0.92, floor(n.d) + up * 0.13, still ? 0 : up * 7), n.id, t, n.stride * 130, n.wait > 0 || up > 0.05 ? 0 : 1, up > 0.05 ? 1 : n.cheer);
+    }
     this.robots.end();
 
-    this.clouds.begin();
-    const spot = new THREE.Vector3();
-    for (let i = 0; i < 10; i++) {
-      const turn = i * 2.4 + t * (still ? 0 : 0.006 + (i % 3) * 0.002), lat = -0.75 + ((i * 0.37) % 1) * 1.7;
-      const d: V3 = [Math.sin(turn) * Math.cos(lat), Math.cos(turn) * Math.cos(lat), Math.sin(lat)];
-      // The swoop goes straight through this layer, so they make way.
-      const aside = Math.max(smooth(0.06, 0.4, Math.hypot(d[0] * 1.32 - cam.x, d[1] * 1.32 - cam.y, d[2] * 1.32 - cam.z)), 0);
-      // Nor do they drift behind the words on the title: those sit at the top on a tall screen, on the left on a wide one.
-      const { x, y } = spot.set(d[0] * 1.32, d[1] * 1.32, d[2] * 1.32).project(follow.camera);
-      const words = follow.camera.aspect < 1 ? smooth(0.12, 0.26, y) : smooth(0, -0.14, x) * smooth(0.75, 0.55, Math.abs(y));
-      const size = (0.13 + (i % 4) * 0.03) * aside * (1 - words * (1 - follow.k));
-      this.clouds.add(stand(m, d, cross([0, 0, 1], d), Math.max(1e-4, size), 0.3 + (i % 3) * 0.035));
-    }
-    this.clouds.end();
+    this.heavens.update(t, dt, follow, inside);
 
     const { moving } = this;
     if (!still) {

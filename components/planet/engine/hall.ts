@@ -58,6 +58,7 @@ export class Hall {
   private size = new THREE.Vector2(1, 1);
   /** Set while the visitor looks round by hand. */
   looking = 0;
+  private tilt = 0;
 
   static async load(id: RoomId, kit: HallKit) {
     const { gltf, images, low } = kit;
@@ -344,8 +345,24 @@ export class Hall {
 
   /** Puts the camera behind the visitor straight away, for walking in. */
   arrive(visit: Stroll) {
-    this.glance = this.still = this.looking = 0;
+    this.glance = this.still = this.looking = this.tilt = 0;
     this.follow(visit, 10);
+  }
+
+  /** The mouse is the camera: it turns at once, from wherever it was pointing. */
+  turn(v: Visitor, right: number, up: number) {
+    if (this.glance > 0.01) {
+      // It had turned to something on the wall by itself. Carry on from there.
+      v.look = Math.atan2(this.aim.x - this.eye.x, -(this.aim.z - this.eye.z));
+      this.glance = this.tilt = 0;
+    }
+    v.look += right;
+    for (const p of [this.eye, this.aim]) {
+      const x = p.x - v.x, z = p.z - v.z, c = Math.cos(right), s = Math.sin(right);
+      p.x = v.x + x * c - z * s;
+      p.z = v.z + x * s + z * c;
+    }
+    this.tilt = clamp(this.tilt + up, -0.6, 0.75);
   }
 
   private follow(visit: Stroll, dt: number) {
@@ -353,6 +370,7 @@ export class Hall {
     // Standing still in front of something: turn to it. Walking on: face the hall again.
     this.still = v.speed > 0.6 || this.looking > 0 ? 0 : this.still + dt;
     this.looking = Math.max(0, this.looking - dt);
+    if (!this.looking) this.tilt *= Math.exp(-dt * 3);
     const wall = stop && Math.abs(stop.look[0]) > 1.5 && Math.abs(stop.look[0] - v.x) > 0.8 ? stop : null;
     const want = wall && this.still > 0.12 ? 1 : 0;
     this.glance += (want - this.glance) * (1 - Math.exp(-dt * (this.kit.reduced ? 60 : want ? 2.6 : 4.5)));
@@ -370,6 +388,9 @@ export class Hall {
     if (sx < -0.01) far = Math.min(far, (v.x - side) / sx);
     if (sz < -0.01) far = Math.min(far, (v.z + 0.25) / sz);
     if (sz > 0.01) far = Math.min(far, (v.z + LENGTH - 0.4) / sz);
+    // Turned by hand it could end up inside the furniture, so it stops short of that.
+    if (this.looking)
+      for (let r = 1.5; r < far; r += 0.15) if (this.plan.blocks.some(([x, z, w, d]) => Math.abs(v.x - sx * r - x) < w + 0.4 && Math.abs(v.z - sz * r - z) < d + 0.4)) far = r;
     far = Math.max(1.1, far);
     const eye = new THREE.Vector3(v.x - sx * far, 1.75 + Math.min(far, 5) * 0.17, v.z - sz * far);
     const look = new THREE.Vector3(v.x + sx * 1.6, 1.42, v.z + sz * 1.6);
@@ -380,6 +401,12 @@ export class Hall {
     this.aim.lerp(look, k);
     this.camera.position.copy(this.eye);
     this.camera.lookAt(this.aim);
+    if (this.tilt) {
+      const t = this.tilt * (1 - g), out = Math.hypot(this.eye.x - v.x, this.eye.z - v.z), up = Math.atan2(this.eye.y - 1.42, out) - t;
+      const long = Math.hypot(out, this.eye.y - 1.42), near = (long * Math.cos(up)) / Math.max(out, 0.01);
+      this.camera.position.set(v.x + (this.eye.x - v.x) * near, clamp(1.42 + long * Math.sin(up), 0.3, HEIGHT - 0.5), v.z + (this.eye.z - v.z) * near);
+      this.camera.rotateX(t);
+    }
     // The words sit at the bottom, so the room moves up a little to make space.
     this.raise += ((wall ? (this.portrait ? 0.17 : 0.11) : stop ? 0.05 : 0) - this.raise) * (1 - Math.exp(-dt * 4));
     const { x: w, y: h } = this.size;
