@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import * as THREE from "three";
 import { useThree } from "@react-three/fiber";
 import { useQuality } from "@/lib/quality";
@@ -215,15 +215,27 @@ function sharedEnvironment(gl: THREE.WebGLRenderer, dark: boolean) {
  */
 export function Studio() {
   const dark = useTheme() === "dark";
-  const gl = useThree((s) => s.gl);
-  const environment = useMemo(() => sharedEnvironment(gl, dark), [gl, dark]);
   return (
     <>
       <hemisphereLight args={dark ? ["#6b6a5a", "#0b0d08", 0.55] : ["#fffaf0", "#9aa77a", 1.1]} />
       <directionalLight position={[4, 6, 5]} intensity={dark ? 2.3 : 2.2} color={dark ? "#ffd0a8" : "#fff4e2"} />
       <directionalLight position={[-5, 2, -3]} intensity={dark ? 1.6 : 0.7} color={dark ? "#9fb4e0" : "#cfe0b0"} />
-      {/* shared across views, so never disposed when one view unmounts */}
-      <primitive object={environment} attach="environment" dispose={null} />
+      <Reflections />
     </>
   );
+}
+
+function dimRoom(scene: THREE.Scene, intensity: number) {
+  scene.environmentIntensity = intensity;
+}
+
+/** Only the room that metal and glass reflect, for scenes that bring their own light. */
+export function Reflections({ intensity = 1 }: { intensity?: number }) {
+  const dark = useTheme() === "dark";
+  const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
+  useEffect(() => dimRoom(scene, intensity), [scene, intensity]);
+  const environment = useMemo(() => sharedEnvironment(gl, dark), [gl, dark]);
+  // shared across views, so never disposed when one view unmounts
+  return <primitive object={environment} attach="environment" dispose={null} />;
 }

@@ -53,3 +53,7 @@ graphify-out/
 
 # scroll-craft workspace: briefs and raw kie.ai generations (63 MB of PNGs)
 /scrollcraft/
+
+# raw Blender output (npm run models rebuilds it; the site uses public/models)
+/blender/out/
+__pycache__/

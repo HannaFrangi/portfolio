@@ -8,7 +8,7 @@ Live: https://portfolio-seven-puce-lxb2vtku9r.vercel.app (moving to a custom dom
 
 A light, retro-futurist "space-age studio": sage and cream, soft 3D clay shapes, frosted cards, and one burnt-orange accent.
 
-- **Hero:** a cut-out portrait among 3D planets, with availability and a link to the work.
+- **Hero:** a cut-out portrait standing on a tiny planet that has a building for every project, with availability and a link to the work.
 - **Featured project (RoboStars):** a pinned section where a tablet scrolls the real site as you scroll.
 - **Selected works:** a sideways rail of client projects (a grid on tablets, a stack on phones). Each device screen shows a full-page capture of the live site and scrolls from top to bottom while its card is on screen.
 - **About, Toolkit, and a "Currently" card.**
@@ -44,7 +44,7 @@ app/
   llms.txt/         plain-text summary for AI assistants
   robots.ts, sitemap.ts
 components/
-  three/            Stage (shared canvas), scenes, and 3D pieces (devices, robot, blobs)
+  three/            Stage (shared canvas), scenes, and 3D pieces (planet, landmarks, robot, devices)
   RobotBuilder.tsx  build-a-bot game
   EasterEggs.tsx    console greeting and the after-midnight extras
   ...
@@ -52,6 +52,8 @@ lib/
   content.ts        all the copy: projects, experience, toolkit, "Currently"
   site.ts           the public URL used in metadata
 public/textures/    site captures shown on the device screens (+ -sm versions for slow devices)
+public/models/      the planet, robot and devices, built from blender/ (+ -sm textures for slow devices)
+blender/            Python that models, lights and bakes them
 ```
 
 Most text changes only need `lib/content.ts`. The page, `llms.txt` and the structured data all read from it.
@@ -63,6 +65,15 @@ npm install
 npm run dev     # http://localhost:3000
 npm run lint
 npm run build
+```
+
+### The 3D models
+
+The planet, its buildings, the robot and the devices are modelled by Python in `blender/`, with their light baked into textures (one set for day, one for Night shift). To change them, edit `blender/landmarks.py` and run this with [Blender](https://www.blender.org) installed:
+
+```bash
+npm run models                                                        # full quality
+blender -b --factory-startup -P blender/build.py -- preview world     # just renders, into blender/out
 ```
 
 In development, **Shift+M** toggles the midnight easter egg so it can be checked at any hour. It is stripped from production builds.

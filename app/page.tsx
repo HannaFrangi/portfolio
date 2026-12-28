@@ -13,7 +13,7 @@ import StageMount from "@/components/StageMount";
 import ThemeToggle from "@/components/ThemeToggle";
 import ThreadPlane from "@/components/ThreadPlane";
 import { Arrow } from "@/components/icons";
-import { ClosingSpot, DeviceSpot, FeaturedSpot, HeroSpot } from "@/components/three/spots";
+import { ClosingSpot, DeviceSpot, FeaturedSpot, HeroSpot, StepSpot } from "@/components/three/spots";
 import {
   certificates,
   clients,
@@ -148,10 +148,10 @@ function Nav() {
           <a href={person.cv} download className="pill pill-soft !py-1.5 max-md:hidden">
             CV
           </a>
-          <a href="#closing" className="pill pill-solid !py-1.5 max-md:hidden">
+          <a href="#contact" className="pill pill-solid !py-1.5 max-md:hidden">
             Contact
           </a>
-          <MobileMenu links={[...navLinks, ["Contact", "#closing"], ["CV (PDF)", person.cv]]} github={person.github} />
+          <MobileMenu links={[...navLinks, ["Contact", "#contact"], ["CV (PDF)", person.cv]]} github={person.github} />
         </div>
       </nav>
     </header>
@@ -160,8 +160,8 @@ function Nav() {
 
 function Hero() {
   return (
+    <div id='top' className='relative'>
     <section
-      id='top'
       data-progress='leave'
       aria-labelledby='hero-title'
       className='relative isolate h-[100svh] min-h-160 overflow-hidden'>
@@ -210,6 +210,7 @@ function Hero() {
             </div>
           </div>
         </div>
+        <div className='night-sky absolute inset-0' />
       </div>
       {/* Outside the moving plate, so the hero always melts into the page below. */}
       <div
@@ -267,16 +268,19 @@ function Hero() {
       </div>
 
       <HeroSpot className='absolute inset-0' />
-
-      <div className='intro-late absolute bottom-10 right-12 hidden max-w-[21rem] text-right stage:block'>
-        <p className='pill-soft rounded-2xl px-5 py-4 text-[1rem] leading-7 text-ink'>
+    </section>
+      {/* Outside the section, so it can sit above the shared canvas (z-30): the planet rolls by
+          behind the glass instead of over the words. */}
+      <div aria-hidden className='hero-haze' />
+      <div className='absolute bottom-10 right-10 z-[35] hidden max-w-[19rem] text-right stage:block'>
+        <p className='pill-soft pitch-card intro-late rounded-2xl px-5 py-4 text-[1rem] leading-7 text-ink'>
           {pitch}
           <span className='mt-1 block text-sm font-medium text-olive'>
             2+ years shipping production apps.
           </span>
         </p>
       </div>
-    </section>
+    </div>
   );
 }
 
@@ -559,6 +563,9 @@ function Process() {
           <ThreadPlane pathId="thread-path" />
           {process.map((p, i) => (
             <li key={p.step} className={`step relative ${i === 1 ? "md:translate-y-8" : ""}`} style={{ ["--s" as string]: at[i] }}>
+              <div className="step-scene relative h-52 md:-ml-12 md:w-64">
+                <StepSpot className="absolute inset-0" index={i} at={at[i]} />
+              </div>
               <span className="step-icon inline-flex size-14 items-center justify-center rounded-full">{stepIcons[i]}</span>
               <h3 className="mt-5 font-serif text-3xl italic">{p.title}</h3>
               <p className="mt-2 max-w-xs leading-7 text-ink-soft max-md:mx-auto">{p.body}</p>
@@ -705,7 +712,9 @@ function Closing() {
   return (
     <section id="closing" data-section aria-labelledby="closing-title" className="px-4 pb-10 pt-10">
       <div className="mx-auto max-w-4xl text-center">
-        <ClosingSpot className="closing-scene relative left-1/2 h-[340px] w-screen -translate-x-1/2" />
+        <ClosingSpot className="closing-scene relative left-1/2 h-[440px] w-screen -translate-x-1/2 md:h-[min(80svh,44rem)]" />
+        {/* The nav's Contact link lands here: planet above, heading and email both on screen. */}
+        <div id="contact" className="scroll-mt-[38svh]" />
         <h2
           {...reveal(0)}
           id="closing-title"

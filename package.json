@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "models": "blender -b --factory-startup -P blender/build.py && node blender/pack.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",
