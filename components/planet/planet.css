@@ -1,0 +1,268 @@
+/*
+ * The planet you walk around on (app/page.tsx). Dark space, cream paper cards, one orange for the main thing to press.
+ * It looks the same in the light and dark theme, so it brings its own colours.
+ */
+.planet-walk {
+  --mist: #dbdfd9;
+  --paper: #f5f2ea;
+  --surface: #f5f2ea;
+  --moss: #5d7343;
+  --olive: #50563a;
+  --ink: #13180a;
+  --ink-soft: #55524a;
+  --accent: #e0703a;
+  --sun: #ffc777;
+  --line: rgb(19 24 10 / 0.14);
+  --card: 1.375rem;
+  --edge: clamp(0.875rem, 2vw, 1.5rem);
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  overflow: hidden;
+  background: #0a0d14;
+  color: var(--paper);
+  color-scheme: light;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+/* What shows past the edges when a phone rubber-bands. */
+html:has(.planet-walk) { background: #0a0d14; }
+.planet-canvas,
+.planet-touch {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.planet-canvas {
+  opacity: 0;
+  transition: opacity 1.2s ease;
+}
+.planet-walk:not([data-state="loading"]) .planet-canvas { opacity: 1; }
+.planet-touch {
+  touch-action: none;
+  cursor: grab;
+  outline: none;
+}
+.planet-touch[data-over="thing"] { cursor: pointer; }
+.planet-touch[data-over="drag"] { cursor: grabbing; }
+.planet-touch:focus-visible::after { content: ""; position: absolute; inset: 5px; border: 2px solid var(--sun); border-radius: 14px; pointer-events: none; animation: planet-ring 1.4s 0.6s forwards; }
+/* Says "you are here" when tabbing in, then gets out of the way of the view. */
+@keyframes planet-ring { to { opacity: 0; } }
+.planet-walk :focus-visible:not(.planet-touch) { outline: 3px solid var(--sun); outline-offset: 2px; }
+.planet-card :focus-visible, .planet-places :focus-visible { outline-color: var(--olive) !important; }
+.planet-stick {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 8.5rem;
+  height: 8.5rem;
+  margin: -4.25rem 0 0 -4.25rem;
+  border-radius: 999px;
+  background: rgb(10 13 20 / 0.35);
+  box-shadow: inset 0 0 0 2px rgb(245 242 234 / 0.45);
+  pointer-events: none;
+}
+.planet-stick i { position: absolute; inset: 0; margin: auto; width: 3.25rem; height: 3.25rem; border-radius: 999px; background: var(--paper); }
+/* Going through a door: dark for a moment. FADE in lib/planet/stroll.ts waits for this. */
+.planet-dark { position: absolute; inset: 0; background: #0d0c0a; opacity: 0; pointer-events: none; transition: opacity 0.45s ease; }
+.planet-dark[data-on="true"] { opacity: 1; pointer-events: auto; transition-duration: 0.36s; }
+
+/* ---------------------------------------------------------------- buttons */
+.planet-go {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 1.25rem;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: background 0.2s, transform 0.2s;
+}
+.planet-go:hover:not(:disabled) { background: #ee8350; }
+.planet-go:active:not(:disabled) { transform: scale(0.97); }
+.planet-go:disabled { background: #d9d3c4; color: #5b574b; cursor: not-allowed; }
+.planet-quiet {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0.5rem 1.125rem;
+  border-radius: 999px;
+  background: rgb(10 13 20 / 0.72);
+  box-shadow: inset 0 0 0 1.5px rgb(245 242 234 / 0.4);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background 0.2s, color 0.2s;
+}
+.planet-quiet:hover { background: var(--paper); color: var(--ink); }
+
+/* ---------------------------------------------------------------- title */
+.planet-title {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 1.25rem;
+  width: min(37rem, 50vw);
+  margin-left: clamp(1.5rem, 7vw, 7rem);
+}
+.planet-title h1 {
+  font-size: clamp(3rem, 6.6vw, 6rem);
+  font-weight: 800;
+  line-height: 0.95;
+  letter-spacing: -0.035em;
+}
+.planet-title p { max-width: 30rem; font-size: clamp(1.05rem, 1.35vw, 1.25rem); line-height: 1.5; color: #dcd8cb; }
+.planet-actions { display: flex; flex-wrap: wrap; gap: 0.625rem; margin-top: 0.5rem; }
+.planet-actions .planet-go { min-width: 11.5rem; min-height: 3.25rem; font-size: 1.0625rem; font-variant-numeric: tabular-nums; }
+.planet-actions .planet-go:disabled { background: #39392f; color: #dcd8cb; cursor: progress; }
+.planet-actions .planet-quiet { min-height: 3.25rem; }
+
+/* ---------------------------------------------------------------- top */
+.planet-top {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  padding: var(--edge);
+  pointer-events: none;
+}
+.planet-top > * > * { pointer-events: auto; }
+.planet-who { display: flex; flex-direction: column; margin: -0.375rem 0 0 -0.625rem; padding: 0.375rem 1rem 0.5rem 0.75rem; border-radius: 1.125rem; background: rgb(10 13 20 / 0.55); line-height: 1.25; }
+.planet-who strong { font-size: 1.625rem; font-weight: 400; font-style: italic; line-height: 1.1; }
+.planet-who span { font-size: 0.875rem; color: #c9c5b7; }
+.planet-controls { display: flex; align-items: center; gap: 0.5rem; }
+.planet-round { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; background: rgb(10 13 20 / 0.72); box-shadow: inset 0 0 0 1.5px rgb(245 242 234 / 0.4); border-radius: 999px; }
+.planet-round:hover:not(:disabled) { color: var(--sun); }
+.planet-round:disabled { opacity: 0.45; }
+
+/* ---------------------------------------------------------------- places */
+.planet-tags { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.planet-tags button { position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: auto; will-change: transform; }
+.planet-tags span {
+  display: block;
+  translate: -50% -100%;
+  padding: 0.375rem 0.875rem;
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.planet-tags button:hover span { background: var(--accent); }
+.planet-list { display: none; position: absolute; z-index: 1; right: var(--edge); top: calc(var(--edge) + 3.5rem); }
+.planet-places {
+  position: absolute;
+  right: var(--edge);
+  top: calc(var(--edge) + 3.75rem);
+  width: 11.5rem;
+  padding: 0.375rem;
+  border-radius: var(--card);
+  background: var(--paper);
+  color: var(--ink);
+  z-index: 1;
+}
+.planet-places button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 2.75rem;
+  padding: 0.3125rem 0.75rem;
+  border-radius: 1rem;
+  text-align: left;
+  font-weight: 600;
+  line-height: 1.2;
+  transition: background 0.15s;
+}
+.planet-places button:hover { background: #e7e2d4; }
+.planet-places [aria-current] { background: #e9ecd9; }
+.planet-places svg { color: var(--moss); }
+
+/* ---------------------------------------------------------------- what you're looking at */
+.planet-bottom {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  padding: var(--edge);
+  padding-bottom: max(var(--edge), env(safe-area-inset-bottom));
+  pointer-events: none;
+}
+.planet-bottom[hidden] { display: none; }
+.planet-live { width: 100%; display: flex; justify-content: center; }
+.planet-steps { display: flex; align-items: center; justify-content: center; gap: 0.5rem; pointer-events: auto; }
+.planet-note { padding: 0.625rem 1.125rem; border-radius: 1.375rem; background: rgb(10 13 20 / 0.78); text-align: center; text-wrap: balance; }
+.planet-card {
+  pointer-events: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 13rem) minmax(0, 1fr);
+  gap: 0.5rem 2rem;
+  width: min(50rem, 100%);
+  max-height: 44svh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1.25rem 1.5rem;
+  border-radius: var(--card);
+  background: var(--paper);
+  color: var(--ink);
+  animation: planet-card 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+  user-select: text;
+  -webkit-user-select: text;
+}
+@keyframes planet-card { from { opacity: 0; transform: translateY(1.25rem); } }
+.planet-card h2 { font-size: 1.5rem; font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; text-wrap: balance; overflow-wrap: break-word; }
+.planet-card header p { margin-top: 0.375rem; font-size: 0.9375rem; line-height: 1.35; color: var(--ink-soft); }
+.planet-prose { display: flex; flex-direction: column; gap: 0.5rem; line-height: 1.5; text-wrap: pretty; }
+.planet-prose ul { display: grid; gap: 0.25rem; }
+.planet-made { font-size: 0.9375rem; color: var(--ink-soft); }
+.planet-links { display: flex; flex-wrap: wrap; gap: 0.125rem 1.25rem; }
+.planet-links > * { display: inline-flex; align-items: center; min-height: 2.75rem; font-weight: 600; text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 5px; }
+.planet-links > *:hover { color: #a8461a; }
+
+/* ---------------------------------------------------------------- smaller screens */
+@media (max-width: 899px) {
+  .planet-title { inset: 0; width: auto; margin: 0; padding: max(3.5rem, 9svh) 1.5rem 0; justify-content: flex-start; gap: 0.875rem; }
+  .planet-title h1 { font-size: clamp(2.75rem, 13vw, 5rem); }
+}
+/* Indoors the walls are the thing to see, so the list folds away there too. */
+.planet-list[data-room="true"] { display: grid; }
+.planet-places[data-room="true"] { display: none; }
+.planet-places[data-open="true"] { display: block; }
+.planet-list[data-room="true"] ~ .planet-places { top: calc(var(--edge) + 7rem); }
+@media (max-width: 899px), (max-height: 600px) {
+  .planet-list { display: grid; }
+  .planet-places { display: none; }
+  .planet-places[data-open="true"] { display: block; top: calc(var(--edge) + 6.625rem); width: 13rem; max-height: calc(100svh - 8.5rem); overflow-y: auto; }
+}
+@media (max-width: 767px) {
+  .planet-top { align-items: center; }
+  .planet-who span { display: none; }
+  .planet-who { padding-right: 0.75rem; }
+  .planet-who strong { font-size: 1.25rem; white-space: nowrap; }
+  .planet-top .planet-quiet { padding-inline: 0.875rem; font-size: 0.9375rem; }
+  .planet-card { grid-template-columns: 1fr; padding: 1rem 1.125rem; max-height: 40svh; }
+  .planet-card h2 { font-size: 1.25rem; }
+  .planet-card header p { margin-top: 0.125rem; }
+  .planet-prose { font-size: 0.9375rem; line-height: 1.45; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .planet-card { animation: none; }
+  .planet-canvas, .planet-dark { transition: none; }
+}

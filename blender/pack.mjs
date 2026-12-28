@@ -14,17 +14,31 @@ const from = path.join(here, "out");
 const to = path.join(here, "../public/models");
 await mkdir(to, { recursive: true });
 
-const models = ["world", "clouds", "robot", "devices"].map((name) =>
+// Thins out bevels too small to see. Any stronger and thin parts of the close-ups start to tear.
+const FINE = ["0.4", "0.0015"];
+// Drawn a few pixels tall and by the dozen, so these can lose far more.
+const CROWD = ["0.09", "0.03"];
+
+const ROOMS = ["robostars", "thebooker", "sms", "homeroots", "reevu", "about"];
+
+const models = [
+  ["world", "world", FINE],
+  ["clouds", "clouds", FINE],
+  ["robot", "robot", FINE],
+  ["devices", "devices", FINE],
+  ["props", "props", FINE],
+  ["robot", "robot-lite", CROWD],
+  ...ROOMS.map((r) => [`room-${r}`, `room-${r}`, FINE]),
+].map(([src, out, [ratio, error]]) =>
   run("npx", [
     "-y", "@gltf-transform/cli@4", "optimize",
-    path.join(from, `${name}.glb`), path.join(to, `${name}.glb`),
+    path.join(from, `${src}.glb`), path.join(to, `${out}.glb`),
     "--compress", "meshopt", "--texture-compress", "false",
     // The scenes look parts up by name and move them, so nothing may be merged away. UVs stay
     // too: the textures are put on in three.js, so they look unused from here.
     "--flatten", "false", "--join", "false", "--palette", "false", "--prune", "false",
     "--instance", "true",
-    // Thins out bevels too small to see. Any stronger and thin parts start to tear.
-    "--simplify", "true", "--simplify-ratio", "0.4", "--simplify-error", "0.0015", "--simplify-lock-border", "false",
+    "--simplify", "true", "--simplify-ratio", ratio, "--simplify-error", error, "--simplify-lock-border", "false",
   ]),
 );
 
@@ -38,6 +52,8 @@ const bakes = [
   webp("world-props-night", "world-props-night", 1024, 80),
   webp("world-ground-night", "world-ground-night", 1024, 80),
   webp("robot", "robot", 1024, 84),
+  // Only soft light in these, so they shrink to almost nothing.
+  ...ROOMS.flatMap((r) => [webp(`room-${r}`, `room-${r}`, 2048, 80), webp(`room-${r}`, `room-${r}-sm`, 1024, 80)]),
 ];
 
 await Promise.all([...models, ...bakes]);

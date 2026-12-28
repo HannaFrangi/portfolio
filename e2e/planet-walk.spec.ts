@@ -1,0 +1,139 @@
+import { expect, test } from "@playwright/test";
+import { LAKE, angle, at, type V3 } from "../lib/planet/ground";
+import { PLACES } from "../lib/planet/places";
+import { OUTDOORS, LENGTH, WIDTH, roomOf, wordsFor, type RoomId } from "../lib/planet/rooms";
+import { Stroll } from "../lib/planet/stroll";
+import { TREES, local, neighbours, newWalker, placeAt, pushOut, sendTo, standOutside, stroll, walk, type Walker } from "../lib/planet/walk";
+
+const STILL = { x: 0, y: 0, run: false };
+const DT = 1 / 60;
+
+/** Inside a wall or in the water? */
+const stuckIn = (d: V3) => {
+  if (angle(d, LAKE.d) < LAKE.r * 1.05) return "lake";
+  for (const p of PLACES) {
+    const { x, z } = local(p, d);
+    if (angle(d, p.d) < 0.3 && Math.abs(x) < p.walls.side - 0.002 && z > 0.002 - p.walls.back && z < p.walls.front - 0.002) return p.id;
+  }
+  return null;
+};
+
+test.describe("walking on the planet", () => {
+  test.beforeEach(({}, testInfo) => test.skip(testInfo.project.name !== "desktop", "No browser involved, once is enough"));
+
+  test("every door can be reached from the start and from every other door", () => {
+    const slow: string[] = [];
+    for (const from of [null, ...PLACES]) {
+      for (const to of PLACES) {
+        if (from === to) continue;
+        const w = newWalker();
+        if (from) standOutside(w, from.id);
+        sendTo(w, to.id);
+        let t = 0;
+        while (placeAt(w.d)?.id !== to.id && t < 60) {
+          walk(w, STILL, DT);
+          t += DT;
+        }
+        const name = `${from?.id ?? "start"} to ${to.id}`;
+        expect(placeAt(w.d)?.id, `${name}, ended ${angle(w.d, to.d).toFixed(2)} away`).toBe(to.id);
+        if (t > 25) slow.push(`${name}: ${t.toFixed(0)} s`);
+      }
+    }
+    expect(slow).toEqual([]);
+  });
+
+  test("nobody walks through walls or into the lake", () => {
+    let a = 5;
+    const random = () => (a = (a * 16807) % 2147483647) / 2147483647;
+    for (let run = 0; run < 12; run++) {
+      const w: Walker = newWalker();
+      if (run) standOutside(w, PLACES[run % PLACES.length].id);
+      let steer = STILL;
+      for (let i = 0; i < 6000; i++) {
+        if (i % 45 === 0) steer = { x: random() * 2 - 1, y: random() * 2 - 0.6, run: random() < 0.5 };
+        walk(w, steer, DT);
+        const bad = stuckIn(w.d);
+        if (bad) throw new Error(`walked into ${bad} on run ${run}, step ${i}`);
+      }
+      expect(Math.hypot(...w.d)).toBeCloseTo(1, 6);
+      expect(Math.abs(w.d[0] * w.look[0] + w.d[1] * w.look[1] + w.d[2] * w.look[2])).toBeLessThan(1e-6);
+    }
+  });
+
+  test("coming out of a place doesn't walk straight back in", () => {
+    for (const p of PLACES.filter((p) => p.inside)) {
+      const w = newWalker();
+      standOutside(w, p.id);
+      expect(placeAt(w.d), p.id).toBeNull();
+      expect(angle(pushOut(w.d), w.d), p.id).toBeLessThan(1e-6);
+    }
+  });
+
+  test("the neighbours keep to the road and say hello", () => {
+    const all = neighbours(12), w = newWalker();
+    w.d = at(200, 15.5);
+    let met = 0;
+    for (let i = 0; i < 60 * 90; i++) if (stroll(all, w, i * DT, DT)) met++;
+    for (const n of all) expect(Math.abs((Math.asin(n.d[2]) * 180) / Math.PI - 15.5)).toBeLessThan(3);
+    expect(met).toBeGreaterThan(0);
+    expect(TREES.length).toBeGreaterThan(100);
+  });
+
+  test("every hall can be walked from the front door out the back, stop by stop", () => {
+    for (const p of PLACES.filter((p) => p.inside)) {
+      const id = p.id as RoomId, visit = new Stroll();
+      const until = (done: () => boolean, what: string) => {
+        for (let t = 0; t < 40; t += DT) {
+          visit.tick(DT);
+          const { x, z } = visit.visitor;
+          for (const [bx, bz, hw, hd] of visit.plan?.blocks ?? []) if (Math.abs(x - bx) < hw && Math.abs(z - bz) < hd) throw new Error(`${id}: walked into furniture at ${x.toFixed(1)}, ${z.toFixed(1)}`);
+          if (done()) return;
+        }
+        throw new Error(`${id}: never got to "${what}"`);
+      };
+      visit.start();
+      visit.goTo(id);
+      until(() => visit.view.room === id, "inside");
+      for (const stop of roomOf(id)!.stops) {
+        visit.step(1);
+        until(() => visit.view.stop === stop.id && visit.visitor.speed === 0, stop.id);
+        const words = wordsFor(id, stop.id);
+        expect(words.title && words.lines.length, `${id}, ${stop.id}`).toBeTruthy();
+        expect(JSON.stringify(words)).not.toContain("undefined");
+      }
+      visit.step(1);
+      until(() => visit.view.room === null, "back outside");
+      // And it stays outside instead of falling back in.
+      for (let i = 0; i < 120; i++) visit.tick(DT);
+      expect(visit.view).toMatchObject({ room: null, dark: false, seen: [id] });
+    }
+  });
+
+  test("nobody gets out through the walls of a hall", () => {
+    let a = 9;
+    const random = () => (a = (a * 16807) % 2147483647) / 2147483647;
+    for (const p of PLACES.filter((p) => p.inside)) {
+      const visit = new Stroll();
+      visit.start();
+      visit.jumpTo(p.id);
+      for (let i = 0; i < 9000; i++) {
+        if (i % 40 === 0) visit.push({ x: random() * 2 - 1, y: random() * 2 - 1, run: random() < 0.5 });
+        visit.tick(DT);
+        if (!visit.plan) visit.jumpTo(p.id);
+        const { x, z } = visit.visitor;
+        if (Math.abs(x) > WIDTH / 2 || z > 0.5 || z < -LENGTH - 0.5) throw new Error(`${p.id}: got out at ${x.toFixed(1)}, ${z.toFixed(1)}`);
+      }
+    }
+  });
+
+  test("the rocket and the empty plot say something too", () => {
+    for (const id of ["contact", "plot"] as const) {
+      const visit = new Stroll();
+      visit.start();
+      visit.goTo(id);
+      for (let t = 0; t < 40 && !(visit.view.at === id && !visit.view.heading); t += DT) visit.tick(DT);
+      expect(visit.view).toMatchObject({ at: id, heading: null });
+      expect(OUTDOORS[id]!.links!.length).toBeGreaterThan(0);
+    }
+  });
+});

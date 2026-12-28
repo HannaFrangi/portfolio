@@ -6,6 +6,7 @@ Everything is generated: change the numbers in landmarks.py / robot.py / devices
 Pass `-- preview` to only render check images, or `-- quick` for fast, noisy bakes.
 """
 
+import json
 import math
 import os
 import sys
@@ -21,6 +22,7 @@ import devices
 import kit
 import landmarks as lm
 import robot
+import rooms
 from kit import cylinder, join, linear, mat, seeded, torus
 
 ARGS = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
@@ -389,7 +391,7 @@ def unwrap(objs, margin=0.0035, angle=66):
     bpy.ops.object.mode_set(mode="OBJECT")
 
 
-def bake(objs, name, size, samples, buried_by=(), movers=()):
+def bake(objs, name, size, samples, buried_by=(), movers=(), light_only=False):
     """Bakes paint and light together into one image, so the browser has no light to work out."""
     img = bpy.data.images.new(name, size, size)
     img.colorspace_settings.name = "sRGB"
@@ -405,7 +407,8 @@ def bake(objs, name, size, samples, buried_by=(), movers=()):
     scene.cycles.use_denoising = False
     scene.cycles.max_bounces = 4
     b = scene.render.bake
-    b.use_pass_direct = b.use_pass_indirect = b.use_pass_color = True
+    b.use_pass_direct = b.use_pass_indirect = True
+    b.use_pass_color = not light_only
     b.margin = 4
     b.use_clear = False
     # one at a time: linked copies of a tree must not bake over each other
@@ -573,6 +576,18 @@ def job_world():
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, "world.blend"))
 
 
+def job_props():
+    """Single trees, rocks and lamps for the walkable planet to place by itself. Reuses the finished world bake."""
+    path = os.path.join(OUT, "world.blend")
+    bpy.ops.wm.open_mainfile(filepath=path)
+    out = []
+    for name in ("tree_round", "tree_cone", "tree_tall", "rock", "lamp", "lamp_glow"):
+        ob = bpy.data.objects.new(f"prop_{name}", bpy.data.objects[name].data)
+        bpy.context.scene.collection.objects.link(ob)
+        out.append(ob)
+    export(os.path.join(OUT, "props.glb"), out)
+
+
 def job_clouds():
     kit.reset()
     setup_materials()
@@ -636,7 +651,63 @@ def job_devices():
     export(os.path.join(OUT, "devices.glb"))
 
 
-JOBS = {"world": job_world, "clouds": job_clouds, "robot": job_robot, "devices": job_devices}
+def light_up(lights, dim=1.0):
+    """Area lights instead of glowing meshes: the same look with far less noise in the bake."""
+    out = []
+    for i, (kind, loc, rot, w, h, power) in enumerate(lights):
+        lamp = bpy.data.lights.new(f"light_{i}", "POINT" if kind == "point" else "AREA")
+        if kind == "point":
+            lamp.shadow_soft_size = w
+        else:
+            lamp.shape, lamp.size, lamp.size_y = "RECTANGLE", w, h
+        lamp.energy = power * dim
+        lamp.color = linear("#fff9ef" if kind == "day" else "#ffdcae" if kind == "point" else "#fff1dc")[:3]
+        ob = bpy.data.objects.new(f"light_{i}", lamp)
+        ob.location, ob.rotation_euler = loc, rot
+        bpy.context.scene.collection.objects.link(ob)
+        out.append(ob)
+    return out
+
+
+def job_rooms():
+    """The halls inside the buildings. Only the light is baked; the paint stays plain colour, so its edges stay sharp."""
+    only = [a.split("=")[1] for a in ARGS if a.startswith("room=")]
+    plan = {}
+    for name, build in rooms.ROOMS.items():
+        kit.reset()
+        setup_materials()
+        rooms.materials()
+        kit.dome(0.0)
+        r = build()
+        plan[name] = r.data()
+        if only and name not in only or "plan" in ARGS:
+            continue
+        solid, glow = join(r.solid, name), join(r.glow, f"{name}_glow")
+        # The bake can only store up to 1, so it is made darker and three.js turns it back up.
+        light_up(r.lights, 1.0 if "preview" in ARGS else rooms.DIM)
+        glow.visible_shadow = False
+        if "preview" in ARGS:
+            for m, v in (("lamp", 3.0), ("day", 2.0)):
+                bsdf = next(n for n in mat(m).node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+                bsdf.inputs["Emission Color"].default_value = bsdf.inputs["Base Color"].default_value
+                bsdf.inputs["Emission Strength"].default_value = v
+            shot(f"room-{name}", (0, 0.5, 2.5), (0, 12, 1.5), fov=74, size=(1000, 600), samples=64, sun=False)
+            continue
+        glow.hide_render = True
+        unwrap([solid], margin=0.002, angle=60)
+        img = bake([solid], f"room-{name}", 1024 if QUICK else 2048, 512, light_only=True)
+        del img
+        for m in solid.data.materials:
+            m.use_backface_culling = True
+        export(os.path.join(OUT, f"room-{name}.glb"), [solid, glow])
+        print(f"[models] room {name} done", flush=True)
+    if not only:
+        with open(os.path.join(HERE, "../lib/planet/rooms.json"), "w") as f:
+            json.dump({"size": [rooms.W, rooms.L, rooms.H], "door": rooms.DOOR, "dim": rooms.DIM, "rooms": plan}, f, indent=1)
+            f.write("\n")
+
+
+JOBS = {"world": job_world, "props": job_props, "clouds": job_clouds, "robot": job_robot, "devices": job_devices, "rooms": job_rooms}
 for job in [a for a in ARGS if a in JOBS] or JOBS:
     JOBS[job]()
     print(f"[models] {job} done", flush=True)

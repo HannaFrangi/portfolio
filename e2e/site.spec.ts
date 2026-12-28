@@ -23,6 +23,7 @@ async function without3D(page: Page) {
   });
 }
 
+// The regular page. The planet at "/" has its own tests in planet.spec.ts and planet-walk.spec.ts.
 test.describe("page", () => {
   test("loads without errors and starts the 3D", async ({ page }) => {
     const errors: string[] = [];
@@ -35,7 +36,7 @@ test.describe("page", () => {
       if (m.type() === "error" && !vercel) errors.push(m.text());
     });
 
-    await page.goto("/");
+    await page.goto("/site");
     await expect(page.getByRole("heading", { level: 1 })).toContainText("Hi, I'm Hanna");
     // The shared WebGL canvas marks the page once the 3D portrait has taken over.
     await expect(page.locator("html")).toHaveAttribute("data-portrait", "3d", { timeout: 30_000 });
@@ -44,7 +45,7 @@ test.describe("page", () => {
   });
 
   test("never scrolls sideways", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/site");
     await scrollThrough(page);
     // Give the closing robot time to walk in; its speech bubble once widened the page.
     await page.waitForTimeout(2000);
@@ -56,7 +57,7 @@ test.describe("page", () => {
   });
 
   test("Night shift switches the theme and remembers it", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/site");
     const html = page.locator("html");
     const toggle = page.getByRole("button", { name: "Night shift (dark mode)" });
     const before = await html.getAttribute("data-theme");
@@ -68,7 +69,7 @@ test.describe("page", () => {
   });
 
   test("build-a-bot assembles itself", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/site");
     await page.locator("#build").scrollIntoViewIfNeeded();
     await page.getByRole("button", { name: "Build it for me" }).click();
     await expect(page.locator("#build [aria-live]")).toContainText("Built!", { timeout: 15_000 });
@@ -78,7 +79,7 @@ test.describe("page", () => {
   test("Copy email puts the address on the clipboard", async ({ page, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await without3D(page);
-    await page.goto("/");
+    await page.goto("/site");
     await page.locator("#closing").scrollIntoViewIfNeeded();
     await page.getByRole("button", { name: "Copy email" }).click();
     await expect(page.getByRole("button", { name: "Email copied" })).toBeVisible();
@@ -97,7 +98,7 @@ test.describe("reduced motion", () => {
 
   test("every Works card is on screen", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop", "Phones stack the cards vertically anyway");
-    await page.goto("/");
+    await page.goto("/site");
     const cards = page.locator("#works article");
     await expect(cards).toHaveCount(4);
     for (const card of await cards.all()) {
@@ -113,7 +114,7 @@ test.describe("reduced motion", () => {
 test.describe("without WebGL", () => {
   test("the page still works, with flat screens in place of the 3D", async ({ page }) => {
     await without3D(page);
-    await page.goto("/");
+    await page.goto("/site");
     await expect(page.locator("html")).toHaveAttribute("data-gl", "none", { timeout: 30_000 });
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(page.locator(".portrait-fallback").first()).toHaveCSS("opacity", "1");
@@ -143,7 +144,7 @@ test.describe("layout between phone and desktop", () => {
     test(`nothing hides under the nav on a ${name}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await without3D(page);
-      await page.goto("/");
+      await page.goto("/site");
       const nav = (await page.locator("header nav").boundingBox())!;
       const navBottom = nav.y + nav.height;
 
@@ -178,7 +179,7 @@ test.describe("layout between phone and desktop", () => {
 
 test.describe("finding your way", () => {
   test("the nav marks the section you're in", async ({ page }, testInfo) => {
-    await page.goto("/");
+    await page.goto("/site");
     const phone = testInfo.project.name === "phone";
     const current = page.locator("header [aria-current]");
     for (const [id, label] of [["work", "Work"], ["works", "Work"], ["toolkit", "Toolkit"]]) {
@@ -205,7 +206,7 @@ test.describe("finding your way", () => {
     page.on("request", (r) => {
       if (/textures\/(thebooker|sms-cleaning|homeroots)/.test(r.url())) captures.push(r.url());
     });
-    await page.goto("/");
+    await page.goto("/site");
     await expect(page.locator("html")).toHaveAttribute("data-portrait", "3d", { timeout: 30_000 });
     await page.waitForTimeout(500);
     expect(captures).toEqual([]);
@@ -217,7 +218,7 @@ test.describe("finding your way", () => {
 test.describe("after midnight", () => {
   test("shows the late-night badge, and it can be dismissed", async ({ page }) => {
     await page.clock.setFixedTime(new Date(2026, 9, 7, 1, 30));
-    await page.goto("/");
+    await page.goto("/site");
     const badge = page.getByRole("complementary", { name: "Late-night note" });
     await expect(badge).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("data-midnight", "");
@@ -227,7 +228,7 @@ test.describe("after midnight", () => {
 
   test("stays hidden in the daytime", async ({ page }) => {
     await page.clock.setFixedTime(new Date(2026, 9, 7, 14, 0));
-    await page.goto("/");
+    await page.goto("/site");
     await page.waitForTimeout(1000);
     await expect(page.getByRole("complementary", { name: "Late-night note" })).toHaveCount(0);
   });
@@ -248,13 +249,16 @@ test.describe("SEO and security", () => {
     expect(await llms.text()).toContain("# Hanna Al Frangi");
   });
 
-  test("JSON-LD is valid and describes Hanna", async ({ page }) => {
-    await page.goto("/");
-    const raw = await page.locator('script[type="application/ld+json"]').first().textContent();
-    const data = JSON.parse(raw ?? "{}");
-    const person = data["@graph"].find((n: { "@type": string }) => n["@type"] === "Person");
-    expect(person.name).toBe("Hanna Al Frangi");
-  });
+  for (const path of ["/", "/site"]) {
+    test(`JSON-LD on ${path} is valid and describes Hanna`, async ({ request }) => {
+      const html = await (await request.get(path)).text();
+      const raw = /<script type="application\/ld\+json">(.*?)<\/script>/.exec(html)?.[1];
+      const data = JSON.parse(raw ?? "{}");
+      const person = data["@graph"].find((n: { "@type": string }) => n["@type"] === "Person");
+      expect(person.name).toBe("Hanna Al Frangi");
+      expect(html).toContain(`<link rel="canonical" href="`);
+    });
+  }
 
   test("security headers are sent", async ({ request }) => {
     const headers = (await request.get("/")).headers();
