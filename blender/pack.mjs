@@ -29,12 +29,12 @@ const models = [
   ["clouds", "clouds", FINE],
   ["robot", "robot", FINE],
   ["devices", "devices", FINE],
-  ["props", "props", FINE],
   ["sky", "sky", SKY],
   ["egg", "egg", SKY],
+  ["garden", "garden", null], // leaves are single triangles already
   ["robot", "robot-lite", CROWD],
   ...ROOMS.map((r) => [`room-${r}`, `room-${r}`, FINE]),
-].map(([src, out, [ratio, error]]) =>
+].map(([src, out, thin]) =>
   run("npx", [
     "-y", "@gltf-transform/cli@4", "optimize",
     path.join(from, `${src}.glb`), path.join(to, `${out}.glb`),
@@ -43,7 +43,7 @@ const models = [
     // too: the textures are put on in three.js, so they look unused from here.
     "--flatten", "false", "--join", "false", "--palette", "false", "--prune", "false",
     "--instance", "true",
-    "--simplify", "true", "--simplify-ratio", ratio, "--simplify-error", error, "--simplify-lock-border", "false",
+    ...(thin ? ["--simplify", "true", "--simplify-ratio", thin[0], "--simplify-error", thin[1], "--simplify-lock-border", "false"] : ["--simplify", "false"]),
   ]),
 );
 

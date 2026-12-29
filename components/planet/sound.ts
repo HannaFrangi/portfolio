@@ -109,7 +109,9 @@ export class Sound {
     else if (m === "launch") {
       this.noise({ from: 120, to: 900, long: 6, loud: 0.8 });
       [0, 3, 5, 7, 8, 10].forEach((n, i) => this.ping(note(n), { at: 1.6 + i * 0.22, long: 1.6, loud: 0.18, type: "triangle" }));
-    } else if (m === "moo") {
+    } else if (m === "jump") this.ping(300, { type: "triangle", long: 0.22, loud: 0.1, to: 640 });
+    else if (m === "land") this.noise({ from: 420, to: 140, long: 0.14, loud: 0.16 });
+    else if (m === "moo") {
       this.ping(138, { type: "sawtooth", long: 0.5, loud: 0.05, to: 172 });
       this.ping(170, { type: "sawtooth", long: 1.1, loud: 0.055, to: 112, at: 0.3 });
     } else if (m === "beam" || m === "drop") {

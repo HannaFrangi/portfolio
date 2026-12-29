@@ -5,8 +5,9 @@ import { angle, clamp } from "@/lib/planet/ground";
 import { PLACES } from "@/lib/planet/places";
 import { roomOf, type RoomId } from "@/lib/planet/rooms";
 import type { Stroll } from "@/lib/planet/stroll";
-import { flat, turned } from "@/lib/planet/walk";
+import { flat, turned } from "@/lib/planet/land";
 import type { BotLook } from "./bot";
+import { Glow } from "./glow";
 import { Hall, type HallKit } from "./hall";
 import { Outdoors } from "./outdoors";
 import type { Assets } from "./parts";
@@ -22,6 +23,8 @@ export class Stage {
   private halls = new Map<RoomId, Promise<Hall> | Hall>();
   private inside: RoomId | null = null;
   private kit: HallKit;
+  /** Only where there's power to spare; phones draw straight to the screen. */
+  private glow: Glow | null = null;
   private ratio: number;
   private slow = 0;
   private dragged = 0;
@@ -31,10 +34,12 @@ export class Stage {
 
   constructor(readonly canvas: HTMLCanvasElement, private visit: Stroll, assets: Assets, private opts: { low: boolean; reduced: boolean; font: string; failed: (e: unknown) => void }) {
     const { low, reduced, font } = opts;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+    // With the lens on, it does the smoothing of edges.
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: low, powerPreference: "high-performance" });
     this.ratio = Math.min(window.devicePixelRatio || 1, low ? 1.25 : 2);
     this.renderer.setPixelRatio(this.ratio);
     if (!low) {
+      this.glow = new Glow(this.renderer);
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFShadowMap;
     }
@@ -76,10 +81,10 @@ export class Stage {
     return loading;
   }
 
-  /** Outdoors gets film-like light; indoors the paint keeps its exact colours. */
+  /** Colours come out as painted; only the very brightest are rolled off. */
   private tone(indoors: boolean) {
-    this.renderer.toneMapping = indoors ? THREE.NeutralToneMapping : THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.02;
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = indoors ? 1.02 : 1.12;
   }
 
   // ---------------------------------------------------------------- pointer
@@ -114,6 +119,7 @@ export class Stage {
     const hit = this.outdoors.pick(px, py);
     if (!hit) return;
     if ("place" in hit) visit.goTo(hit.place);
+    else if ("self" in hit) visit.jump();
     else if ("neighbour" in hit) this.outdoors.greet(hit.neighbour);
     else if ("saucer" in hit) visit.walkTo(hit.saucer);
     else {
@@ -173,6 +179,7 @@ export class Stage {
   resize() {
     const w = this.canvas.clientWidth || 1, h = this.canvas.clientHeight || 1;
     this.renderer.setSize(w, h, false);
+    this.glow?.resize();
     this.outdoors.resize(w, h, this.ratio);
     for (const hall of this.halls.values()) if (hall instanceof Hall) hall.resize(w, h);
   }
@@ -195,10 +202,13 @@ export class Stage {
     if (hall instanceof Hall) {
       shared.uTime.value += dt;
       hall.update(visit, shared.uTime.value, dt);
-      renderer.render(hall.scene, hall.camera);
+      if (this.glow) this.glow.render(hall.scene, hall.camera, 0, true);
+      else renderer.render(hall.scene, hall.camera);
     } else {
       this.outdoors.update(dt);
-      renderer.render(this.outdoors.scene, this.outdoors.follow.camera);
+      const { scene, follow } = this.outdoors;
+      if (this.glow) this.glow.render(scene, follow.camera, shared.uTime.value);
+      else renderer.render(scene, follow.camera);
       this.prepare();
     }
     this.frames++;
@@ -254,6 +264,7 @@ export class Stage {
         for (const m of [mesh.material].flat()) m?.dispose?.();
       });
     this.halls.clear();
+    this.glow?.dispose();
     this.renderer.dispose();
   }
 }

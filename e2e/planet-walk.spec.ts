@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
+import { BENCHES, FENCES, LILIES, LOGS, MUSHROOMS, REEDS, SIGNS, SOLID } from "../lib/planet/garden";
 import { LAKE, angle, at, type V3 } from "../lib/planet/ground";
 import { PLACES } from "../lib/planet/places";
 import { OUTDOORS, LENGTH, WIDTH, roomOf, wordsFor, type RoomId } from "../lib/planet/rooms";
 import { Stroll } from "../lib/planet/stroll";
-import { TREES, local, neighbours, newWalker, placeAt, pushOut, sendTo, standOutside, stroll, walk, type Walker } from "../lib/planet/walk";
+import { TREES, gateOf, local } from "../lib/planet/land";
+import { neighbours, newWalker, placeAt, pushOut, sendTo, standOutside, stroll, walk, type Walker } from "../lib/planet/walk";
 
 const STILL = { x: 0, y: 0, run: false };
 const DT = 1 / 60;
@@ -187,5 +189,41 @@ test.describe("walking on the planet", () => {
       expect(there(), p.id).toBe(true);
       expect(visit.view.ride).toBeNull();
     }
+  });
+
+  test("jumping comes back down, twice at most, and never through a wall", () => {
+    const visit = new Stroll();
+    visit.jump();
+    expect(visit.hop.count, "not before the walk has started").toBe(0);
+    visit.start();
+    let top = 0, air = 0;
+    const fall = (again: boolean) => {
+      top = air = 0;
+      visit.jump();
+      for (let t = 0; t < 5 && visit.hop.count; t += DT) {
+        visit.tick(DT);
+        if (again && t > 0.3 && visit.hop.count) visit.jump(); // held down, so more often than it may
+        top = Math.max(top, visit.hop.high);
+        air += DT;
+      }
+      expect(visit.hop).toEqual({ high: 0, speed: 0, count: 0, flip: 0 });
+    };
+    fall(false);
+    expect(top).toBeGreaterThan(0.7);
+    expect(air).toBeLessThan(1.3);
+    const once = top;
+    fall(true);
+    expect(top).toBeGreaterThan(once * 1.3);
+    expect(top).toBeLessThan(2.4);
+  });
+
+  test("nothing stands in the road, in the lake or in front of a door", () => {
+    const lat = (d: V3) => (Math.asin(d[2]) * 180) / Math.PI;
+    for (const { d, r } of SOLID) {
+      expect(Math.abs(lat(d) - 15.5) - (r * 180) / Math.PI).toBeGreaterThan(2);
+      for (const p of PLACES) expect(angle(d, gateOf(p)), p.id).toBeGreaterThan(r + 0.02);
+      expect(angle(d, LAKE.d)).toBeGreaterThan(LAKE.r);
+    }
+    for (const bed of [BENCHES, SIGNS, FENCES, LOGS, REEDS, LILIES, MUSHROOMS]) expect(bed.length).toBeGreaterThan(2);
   });
 });

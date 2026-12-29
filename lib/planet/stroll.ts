@@ -1,9 +1,10 @@
 import { angle, at as spotAt, smooth, step as along, towards, type V3 } from "./ground";
 import { PLACES, placeOf, type PlaceId } from "./places";
 import { headFor, leaving, newVisitor, roomOf, stopAt, walkInside, type RoomId, type RoomPlan, type Visitor } from "./rooms";
-import { TREES, flat, fly, gateOf, halt, neighbours, newWalker, placeAt, pushOut, sendTo, sendToPoint, standOutside, stroll, walk, type Neighbour, type Steer, type Walker } from "./walk";
+import { TREES, flat, gateOf } from "./land";
+import { fly, halt, neighbours, newWalker, placeAt, pushOut, sendTo, sendToPoint, standOutside, stroll, walk, type Neighbour, type Steer, type Walker } from "./walk";
 
-export type Moment = "step" | "door" | "meet" | "stop" | "launch" | "moo" | "beam" | "drop";
+export type Moment = "step" | "door" | "meet" | "stop" | "launch" | "moo" | "beam" | "drop" | "jump" | "land";
 
 /** What the page needs to redraw for. Everything that changes every frame stays out of it. */
 export type View = {
@@ -29,6 +30,8 @@ const UP = 2.6, DOWN = 1.7; // seconds in the beam
 const HIDEOUT = spotAt(-28, -40);
 const HOME = { d: HIDEOUT, face: towards(HIDEOUT, [0, 0, 1]), speed: 0, ready: true, idle: 0 };
 
+const [JUMP, PULL] = [4.4, 9.6]; // robot heights a second; it's a small planet, so they come down slowly
+
 const FADE = 0.42; // seconds; matches .planet-dark in planet.css
 
 /** One visit: who is where, and going in and out of doors. Rules only; the scenes draw it. */
@@ -43,6 +46,8 @@ export class Stroll {
   /** Nobody mentions it. `here` once it's loaded, `ready` when it will take someone. */
   saucer = { ...HOME, here: false, heard: false };
   ride: Ride | null = null;
+  /** Off the ground: how high, in robot heights, and how far through a flip (the second jump in the air). */
+  hop = { high: 0, speed: 0, count: 0, flip: 0 };
   /** Can this room be drawn yet? The walk waits in the dark until it can. */
   ready: (id: RoomId) => boolean = () => true;
   private pending: { run: () => void; t: number; room: RoomId | null } | null = null;
@@ -74,6 +79,25 @@ export class Stroll {
 
   push(steer: Steer) {
     this.steer = steer;
+  }
+
+  jump() {
+    const { hop, view } = this;
+    if (!view.started || view.dark || this.ride || hop.count > 1) return;
+    hop.count++;
+    hop.speed = hop.count === 1 ? JUMP : JUMP * 0.92;
+    this.set({ moved: true });
+    this.say("jump");
+  }
+  private fall(dt: number) {
+    const { hop } = this;
+    if (!hop.count) return;
+    hop.high += hop.speed * dt;
+    hop.speed -= PULL * dt;
+    if (hop.count > 1) hop.flip = Math.min(1, hop.flip + dt * 1.7);
+    if (hop.high > 0 || hop.speed > 0) return;
+    Object.assign(hop, { high: 0, speed: 0, count: 0, flip: 0 });
+    this.say("land");
   }
 
   start() {
@@ -175,6 +199,7 @@ export class Stroll {
       this.set({ dark: false });
       return;
     }
+    this.fall(dt);
     const steer = this.view.started ? this.steer : { x: 0, y: 0, run: false };
     if (this.view.started && Math.hypot(steer.x, steer.y) > 0.1) this.set({ moved: true });
 
@@ -256,6 +281,7 @@ export class Stroll {
     if (back || !s.ready || far > 0.03) return;
     halt(w);
     w.speed = 0;
+    Object.assign(this.hop, { high: 0, speed: 0, count: 0, flip: 0 });
     this.ride = { phase: "up", t: 0 };
     this.set({ ride: "up", moved: true, at: null, heading: null });
     this.say("beam");
@@ -298,7 +324,7 @@ export class Stroll {
   private footstep(n: number) {
     const i = Math.floor(n);
     if (i === this.lastStep) return;
-    if (i > this.lastStep) this.say("step");
+    if (i > this.lastStep && !this.hop.count) this.say("step");
     this.lastStep = i;
   }
 }
