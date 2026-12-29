@@ -1,6 +1,11 @@
 import * as THREE from "three";
 
 const QUAD = "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }";
+/**
+ * One pixel that isn't a number would spread through every blur into a black block. This looks at the
+ * bits, because graphics drivers are allowed to assume such pixels don't exist and skip a plain test.
+ */
+const SOUND = "vec3 sound(highp vec3 c) { return any(equal(floatBitsToUint(c) & uvec3(0x7f800000u), uvec3(0x7f800000u))) ? vec3(0.0) : c; }\n";
 const pass = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>, more: THREE.ShaderMaterialParameters = {}) =>
   new THREE.ShaderMaterial({ vertexShader: QUAD, fragmentShader, uniforms, depthTest: false, depthWrite: false, toneMapped: false, ...more });
 
@@ -16,9 +21,10 @@ export class Glow {
   private camera = new THREE.Camera();
   private quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
   private down = pass(
-    `uniform sampler2D uMap; uniform vec2 uPx; uniform float uFirst; varying vec2 vUv;
+    `uniform highp sampler2D uMap; uniform vec2 uPx; uniform float uFirst; varying vec2 vUv;
+    ${SOUND}
     vec3 tap(vec2 o) {
-      vec3 c = texture2D(uMap, vUv + o * uPx).rgb;
+      vec3 c = sound(texture2D(uMap, vUv + o * uPx).rgb);
       if (uFirst < 0.5) return c;
       // only what's brighter than white, and no single pixel may sparkle
       float top = max(c.r, max(c.g, c.b)), over = clamp(top - 0.82, 0.0, 0.5);
@@ -43,11 +49,12 @@ export class Glow {
     { blending: THREE.AdditiveBlending, transparent: true },
   );
   private last = pass(
-    `uniform sampler2D uMap, uGlow; uniform float uTime, uPlain; varying vec2 vUv;
+    `uniform highp sampler2D uMap; uniform sampler2D uGlow; uniform float uTime, uPlain; varying vec2 vUv;
+    ${SOUND}
     vec3 screen(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
     void main() {
-      if (uPlain > 0.5) { gl_FragColor = vec4(screen(min(texture2D(uMap, vUv).rgb, vec3(1.0))), 1.0); return; }
-      vec3 c = texture2D(uMap, vUv).rgb * 1.12 + texture2D(uGlow, vUv).rgb * 0.36;
+      if (uPlain > 0.5) { gl_FragColor = vec4(screen(min(sound(texture2D(uMap, vUv).rgb), vec3(1.0))), 1.0); return; }
+      vec3 c = sound(texture2D(uMap, vUv).rgb) * 1.12 + texture2D(uGlow, vUv).rgb * 0.36;
       // a touch more colour and contrast, then the brightest parts roll off to white
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
       c = max(mix(vec3(l), c, 1.1), 0.0);
