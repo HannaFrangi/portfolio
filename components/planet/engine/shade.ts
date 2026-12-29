@@ -340,7 +340,7 @@ export function flowerMaterial() {
     vertexPars: "attribute float aBorn; attribute vec3 aPetal; varying vec3 vPetal;\n",
     vertex: `
       float age = clamp((uTime - aBorn) / 0.9, 0.0, 1.0);
-      float grown = age <= 0.0 ? 0.0 : 1.0 + 2.2 * pow(age - 1.0, 3.0) + 1.2 * pow(age - 1.0, 2.0);
+      float left = age - 1.0, grown = age <= 0.0 ? 0.0 : 1.0 + (2.2 * left + 1.2) * left * left;
       vPetal = aPetal;
       transformed.xz += vec2(sin(uTime * 1.6 + aBorn * 7.0), cos(uTime * 1.3 + aBorn * 5.0)) * 0.08 * transformed.y;
       transformed *= max(grown, 0.0001) * (1.0 - smoothstep(0.8, 1.2, distance(cameraPosition, instanceMatrix[3].xyz)));
@@ -367,7 +367,7 @@ export function waterMaterial() {
         vec3 wave = vec3(vn(q + uTime * 0.5), vn(q + 17.0 - uTime * 0.42), vn(q + 41.0 + uTime * 0.36)) - 0.5;
         wave += 0.7 * (vec3(vn(q * 2.7 - uTime * 0.8), vn(q * 2.7 + 7.0 + uTime * 0.7), vn(q * 2.7 + 23.0 - uTime * 0.6)) - 0.5);
         vec3 n = normalize(up + wave * 0.13 * calm), back = reflect(dir, n);
-        float face = max(dot(-dir, n), 0.0), mirror = 0.04 + 0.96 * pow(1.0 - face, 5.0);
+        float face = max(dot(-dir, n), 0.0), mirror = 0.04 + 0.96 * pow(max(1.0 - face, 0.0), 5.0);
         float light = mix(0.1, 1.0, smoothstep(-0.22, 0.26, s)), deep = smoothstep(0.0, 0.03, vDepth);
         vec3 col = mix(${lin("#5fd0bd")}, ${lin("#14708f")}, deep) * light;
         col = mix(col, airAt(dot(back, up), pow(max(dot(back, uSun), 0.0), 1.5), s), clamp(mirror + 0.08, 0.0, 1.0));
@@ -633,7 +633,7 @@ export function streakMaterial() {
     fragmentShader: `
       uniform float uAlpha; varying vec2 vUv;
       void main() {
-        float w = 1.0 - abs(vUv.y - 0.5) * 2.0, a = pow(vUv.x, 2.5) * pow(max(w, 0.0), 1.5) * smoothstep(1.0, 0.985, vUv.x);
+        float w = 1.0 - abs(vUv.y - 0.5) * 2.0, a = pow(max(vUv.x, 0.0), 2.5) * pow(max(w, 0.0), 1.5) * smoothstep(1.0, 0.985, vUv.x);
         gl_FragColor = vec4(1.0, 0.95, 0.86, a * uAlpha);
         #include <colorspace_fragment>
       }`,
@@ -649,7 +649,7 @@ export function spaceMaterial() {
       varying vec3 vP;
       ${NOISE}
       void main() {
-        float band = exp(-pow(dot(vP, normalize(vec3(0.35, 0.8, -0.45))) * 2.6, 2.0));
+        float side = dot(vP, normalize(vec3(0.35, 0.8, -0.45))) * 2.6, band = exp(-side * side);
         float cloud = fbm(vP * 3.2 + fbm(vP * 2.1) * 1.4);
         vec3 col = ${lin("#0a0d14")};
         col = mix(col, ${lin("#1b2b33")}, band * smoothstep(0.35, 0.8, cloud));
