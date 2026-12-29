@@ -18,6 +18,11 @@ DOOR = (2.4, 3.0)
 DIM = 0.55
 FRONT = (math.pi / 2, 0, 0)
 LEFT, RIGHT = math.pi / 2, -math.pi / 2  # hung on the left wall, facing right, and the other way round
+RAIL = 1.15
+REVEAL = 0.3  # how thick the walls are, seen in the windows
+SUN = (34, 24, "#ffe0b0", 8.4)  # height, slant down the hall, colour, strength
+# Baked apart from the lamps: three.js turns it orange, then blue, as the sun outside goes down.
+OUTSIDE = ("sun", "sky", "day")
 
 
 def quad(points, material, name="quad"):
@@ -36,23 +41,36 @@ def put(parts, x, y, turn=0.0, z=0.0, scale=1.0):
 class Room:
     """Collects furniture, and everything three.js and the walking code need to know about it."""
 
-    def __init__(self, wall, base, ceiling="white", trim="white"):
+    def __init__(self, wall, base, ceiling="white", trim="white", beam="white", side=1):
         self.solid, self.glow, self.lights = [], [], []
-        self.screens, self.signs, self.bots, self.stops, self.blocks = [], [], [], [], []
-        self.extra = {}
-        self.shell(wall, base, ceiling, trim)
+        self.screens, self.signs, self.bots, self.stops, self.blocks, self.windows = [], [], [], [], [], []
+        # The sun comes in from one side: `side` is the wall with the windows.
+        self.side, self.colors = side, (wall, base, trim)
+        high, slant, color, power = SUN
+        e, a = math.radians(high), math.radians(slant)
+        self.sun = (-side * math.cos(e) * math.cos(a), math.cos(e) * math.sin(a), -math.sin(e))
+        self.lights.append(("sun", self.sun, None, color, 0, power))
+        x, y, z = self.sun
+        self.extra = {"sun": [round(-x, 4), round(-z, 4), round(y, 4)], "floor": "planks"}
+        self.shell(wall, base, ceiling, trim, beam)
 
-    def shell(self, wall, base, ceiling, trim):
+    def shell(self, wall, base, ceiling, trim, beam):
         w, s = W / 2, self.solid
         dw, dh = DOOR[0] / 2, DOOR[1]
-        rail = 1.15
+        rail = RAIL
         for side in (-1, 1):
             x = side * w
-            for z0, z1, m in ((0, rail, base), (rail, H, wall)):
-                pts = [(x, 0, z0), (x, L, z0), (x, L, z1), (x, 0, z1)]
-                s.append(quad(pts if side < 0 else pts[::-1], m))
+            s.append(quad(self.along(x, side, 0, L, 0, rail), base))
             s.append(box((0.09, L, 0.1), trim, loc=(x - side * 0.04, L / 2, rail), bevel=0.03, segments=2))
             s.append(box((0.08, L, 0.2), trim, loc=(x - side * 0.03, L / 2, 0.1), bevel=0.02, segments=2))
+            # raised panels under the rail, and a lip under the ceiling with light behind it
+            for i in range(16):
+                s.append(box((0.05, 1.26, 0.66), base, loc=(x, 0.75 + i * 1.5, 0.67), bevel=0.022, segments=2))
+            s.append(box((0.24, L, 0.09), trim, loc=(x - side * 0.12, L / 2, H - 0.17), bevel=0.03, segments=2))
+            self.glow.append(box((0.05, L - 0.3, 0.025), "lamp", loc=(x - side * 0.15, L / 2, H - 0.225), bevel=0.0, segments=1))
+            self.lights.append(("cove", (x - side * 0.17, L / 2, H - 0.25), (0, -side * 0.6, 0), 0.08, L - 0.4, 36))
+        for y in (1.3, 6.7, 12.1, 17.5, 22.7):
+            s.append(box((W, 0.3, 0.26), beam, loc=(0, y, H - 0.13), bevel=0.04, segments=2))
         for y, back in ((0, False), (L, True)):
             for x0, x1, z0, z1, m in (
                 (-w, -dw, 0, rail, base), (-w, -dw, rail, H, wall), (dw, w, 0, rail, base), (dw, w, rail, H, wall), (-dw, dw, dh, H, wall),
@@ -63,15 +81,46 @@ class Room:
             for x in (-dw - 0.09, dw + 0.09):
                 s.append(box((0.2, 0.2, dh + 0.18), trim, loc=(x, y - d * 0.4, (dh + 0.18) / 2), bevel=0.04))
             s.append(box((DOOR[0] + 0.5, 0.22, 0.2), trim, loc=(0, y - d * 0.4, dh + 0.1), bevel=0.04))
-            # the way out is daylight
-            pts = [(-dw, y + d, 0), (dw, y + d, 0), (dw, y + d, dh), (-dw, y + d, dh)]
-            self.glow.append(quad(pts if back else pts[::-1], "day"))
+            # the way out is daylight; three.js draws what's out there
             self.lights.append(("day", (0, y + (-0.15 if back else 0.15), dh / 2), (math.pi / 2 if not back else -math.pi / 2, 0, 0), DOOR[0], dh, 60))
         s.append(quad([(-w, 0, H), (-w, L, H), (w, L, H), (w, 0, H)], ceiling))
         for y in (4, 9.4, 14.8, 20.2):
             s.append(box((3.4, 1.5, 0.08), trim, loc=(0, y, H - 0.02), bevel=0.03))
             self.glow.append(box((3.1, 1.2, 0.06), "lamp", loc=(0, y, H - 0.06), bevel=0.02, segments=1))
-            self.lights.append(("lamp", (0, y, H - 0.14), (0, 0, 0), 3.0, 1.2, 105))
+            self.lights.append(("lamp", (0, y, H - 0.14), (0, 0, 0), 3.0, 1.2, 56))
+
+    @staticmethod
+    def along(x, side, y0, y1, z0, z1):
+        """A piece of side wall, facing the room."""
+        pts = [(x, y0, z0), (x, y1, z0), (x, y1, z1), (x, y0, z1)]
+        return pts if side < 0 else pts[::-1]
+
+    def window(self, y, w=2.1, h=2.4, z=2.62):
+        self.windows.append((y, w, h, z))
+        return self
+
+    def close(self):
+        """Puts up the walls over the rail once it's known where the windows are."""
+        wall, _, trim = self.colors
+        s, z0 = self.solid, RAIL
+        for side in (-1, 1):
+            x, at = side * W / 2, 0
+            for y, w, h, z in sorted(self.windows) if side == self.side else ():
+                s.append(quad(self.along(x, side, at, y - w / 2, z0, H), wall))
+                s.append(quad(self.along(x, side, y - w / 2, y + w / 2, z0, z - h / 2), wall))
+                s.append(quad(self.along(x, side, y - w / 2, y + w / 2, z + h / 2, H), wall))
+                at = y + w / 2
+                # the frame runs through the wall, with a sill to lean on and thin bars across
+                mid, deep, t = x + side * (REVEAL / 2 - 0.04), REVEAL + 0.08, 0.13
+                for dy in (-1, 1):
+                    s.append(box((deep, t, h + t * 2), trim, loc=(mid, y + dy * (w / 2 + t / 2), z), bevel=0.03, segments=2))
+                s.append(box((deep, w, t), trim, loc=(mid, y, z + h / 2 + t / 2), bevel=0.03, segments=2))
+                s.append(box((deep + 0.16, w + 0.44, 0.1), trim, loc=(mid - side * 0.08, y, z - h / 2 - 0.05), bevel=0.035, segments=2))
+                s.append(box((0.05, 0.055, h), trim, loc=(x + side * 0.16, y, z), bevel=0.012, segments=1))
+                s.append(box((0.05, w, 0.055), trim, loc=(x + side * 0.16, y, z + h * 0.16), bevel=0.012, segments=1))
+                self.lights.append(("sky", (x + side * 0.06, y, z), (0, side * math.pi / 2, 0), h, w, 26))
+            s.append(quad(self.along(x, side, at, L, z0, H), wall))
+        return self
 
     # ---- floors
     def planks(self, tones):
@@ -87,6 +136,7 @@ class Room:
 
     def checker(self, a, b, n=9):
         c = W / n
+        self.extra["floor"] = "checker"
         for i in range(n):
             for j in range(math.ceil(L / c)):
                 x, y0, y1 = -W / 2 + i * c, j * c, min(L, (j + 1) * c)
@@ -106,6 +156,8 @@ class Room:
         x, turn = self.hang(side)
         self.solid += put([rounded_slab(w + rim * 2, h + rim * 2, 0.14, 0.14, frame, rot=FRONT, bevel=0.04)], x, y, turn, z)
         self.screens.append({"id": name, "x": x - side * 0.155, "y": z, "z": -y, "turn": turn, "w": w, "h": h, "r": 0.04})
+        if w > 4:
+            self.lights.append(("screen", (x - side * 0.2, y, z), (0, side * math.pi / 2, 0), h, w, 34))
         return self
 
     def phone(self, name, x, y, turn, h=3.1):
@@ -145,6 +197,8 @@ class Room:
         clean = lambda v: round(v, 4) if isinstance(v, float) else [clean(i) for i in v] if isinstance(v, (list, tuple)) else v
         keep = {"screens": self.screens, "signs": self.signs, "bots": self.bots, "stops": self.stops}
         out = {k: [{a: clean(b) for a, b in i.items()} for i in v] for k, v in keep.items()}
+        x = self.side * W / 2
+        out["windows"] = [{"x": x, "y": z, "z": round(-y, 4), "w": w, "h": h} for y, w, h, z in sorted(self.windows)]
         return {**out, "blocks": self.blocks, **self.extra}
 
 
@@ -212,7 +266,7 @@ def gear(r, color, teeth=10):
 
 
 def robostars():
-    r = Room("cream", "blue")
+    r = Room("cream", "blue", beam="white").window(4.1).window(7.3)
     r.checker("tile", "tile2")
     r.runner("blue", "white")
     r.name("RoboStars", "#1f6f9c")
@@ -246,6 +300,10 @@ def robostars():
         r.blocks.append([side * 2.95, -y, 1.6, 0.3])
     r.solid.append(rounded_slab(3.6, 0.6, 0.5, 0.16, "blue", loc=(0, y, 2.85), bevel=0.06))
     r.solid += put(plant(), -3.8, 21.6) + put(plant(1.8, "yellow"), 3.8, 21.6)
+    for x, y0, z, turn, c in ((3.75, 5.0, 0, 0.1, "accent"), (3.7, 5.75, 0, -0.2, "teal"), (3.75, 6.45, 0, 0.15, "yellow"), (3.72, 5.36, 0.5, 0.25, "blue"), (3.74, 6.06, 0.5, -0.1, "accent"), (3.72, 5.7, 1.0, 0.1, "yellow")):
+        brick = [rounded_slab(0.62, 0.62, 0.42, 0.06, c, bevel=0.035), *[cylinder(0.1, 0.08, c, loc=(dx, dy, 0.41), verts=18, bevel=0.02) for dx in (-0.15, 0.15) for dy in (-0.15, 0.15)]]
+        r.solid += put(brick, x, y0, turn, z)
+    r.block(3.75, 5.72, 0.4, 1.1)
     r.extra["gate"] = -y
     r.stop("roles", 0, 17.4, (0, 19.6))
     return r
@@ -266,7 +324,7 @@ def salon_chair(color):
 
 
 def thebooker():
-    r = Room("blush", "teal")
+    r = Room("blush", "teal", beam="oak").window(4.1).window(7.3).window(19.4)
     r.planks(("oak", "oak2", "oak3"))
     r.runner("teal", "cream")
     r.name("TheBooker", "#17695f")
@@ -301,7 +359,7 @@ def thebooker():
 
 
 def sms():
-    r = Room("paleblue", "white", trim="sky")
+    r = Room("paleblue", "white", trim="sky", beam="white").window(3.6, w=1.8).window(12.0).window(15.2)
     r.checker("white", "tileblue")
     r.name("SMS Cleaning", "#23527f")
     r.phone("phone", 2.7, 7.6, RIGHT * 0.62, h=3.3)
@@ -337,7 +395,7 @@ def sms():
 
 
 def homeroots():
-    r = Room("sagewall", "cream")
+    r = Room("sagewall", "cream", beam="walnut").window(4.1).window(7.3).window(19.4)
     r.planks(("walnut", "walnut2", "walnut3"))
     r.name("HomeRoots", "#f7f2e6")
     r.screen("site", -1, 7.2, 5.4, 3.0, 2.55, frame="wood", rim=0.24)
@@ -382,7 +440,7 @@ def homeroots():
 
 
 def reevu():
-    r = Room("terracotta", "olive", trim="cream")
+    r = Room("terracotta", "olive", trim="cream", beam="darkwood").window(5.2).window(8.6).window(19.6)
     r.checker("cream", "sagewall")
     r.name("Reevu", "#f7f2e6")
 
@@ -415,7 +473,7 @@ def reevu():
 
 
 def about():
-    r = Room("navywall", "navy", ceiling="night", trim="wood")
+    r = Room("navywall", "navy", ceiling="night", trim="wood", beam="wood", side=-1).window(3.3).window(10.6)
     r.planks(("walnut", "walnut2", "walnut3"))
     r.runner("accent", "cream")
     r.name("Hi, I'm Hanna", "#f7f2e6")
@@ -456,13 +514,13 @@ def about():
     return r
 
 
-ROOMS = {"robostars": robostars, "thebooker": thebooker, "sms": sms, "homeroots": homeroots, "reevu": reevu, "about": about}
+ROOMS = {f.__name__: lambda f=f: f().close() for f in (robostars, thebooker, sms, homeroots, reevu, about)}
 
 
 def materials():
     for name, color in {
         "tile": "#e6dcc4", "tile2": "#d6cbb0", "tileblue": "#b9d9e2", "paleblue": "#d6e8ea", "blush": "#e8c3a8", "sagewall": "#b4bd90", "terracotta": "#c9714a",
         "navywall": "#35506b", "night": "#1b2c40", "oak": "#c89a6a", "oak2": "#bd8d5d", "oak3": "#d2a677", "walnut": "#96694a", "walnut2": "#8a5e41", "walnut3": "#a27553",
-        "mirror": "#cfe0dd", "lamp": "#ffe9c2", "day": "#fdf3da",
+        "mirror": "#cfe0dd", "lamp": "#ffe9c2",
     }.items():
         mat(name, color)

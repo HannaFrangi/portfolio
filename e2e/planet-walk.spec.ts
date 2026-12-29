@@ -1,9 +1,10 @@
 import { expect, test } from "@playwright/test";
 import { BENCHES, FENCES, LILIES, LOGS, MUSHROOMS, REEDS, SIGNS, SOLID } from "../lib/planet/garden";
-import { LAKE, angle, at, type V3 } from "../lib/planet/ground";
+import { LAKE, angle, at, dot, type V3 } from "../lib/planet/ground";
 import { PLACES } from "../lib/planet/places";
 import { OUTDOORS, LENGTH, WIDTH, roomOf, wordsFor, type RoomId } from "../lib/planet/rooms";
 import { Stroll } from "../lib/planet/stroll";
+import { hourOf, sunHeight, sunOver } from "../lib/planet/sun";
 import { TREES, gateOf, local } from "../lib/planet/land";
 import { neighbours, newWalker, placeAt, pushOut, sendTo, standOutside, stroll, walk, type Walker } from "../lib/planet/walk";
 
@@ -215,6 +216,23 @@ test.describe("walking on the planet", () => {
     fall(true);
     expect(top).toBeGreaterThan(once * 1.3);
     expect(top).toBeLessThan(2.4);
+  });
+
+  test("it's the same time everywhere on the planet as on the visitor's clock", () => {
+    expect(hourOf(new Date(2026, 0, 1, 18, 30))).toBe(18.5);
+    // The limits the shaders use: over 0.36 is full daylight, under -0.4 is deep night.
+    for (const h of [8.5, 10, 12, 14, 16]) expect(sunHeight(h), `${h}:00`).toBeGreaterThan(0.36);
+    for (const h of [21, 23, 0, 2, 4]) expect(sunHeight(h), `${h}:00`).toBeLessThan(-0.4);
+    for (const h of [6.3, 18.7]) expect(Math.abs(sunHeight(h)), `${h}:00`).toBeLessThan(0.05);
+    const spots = [newWalker().d, ...PLACES.map((p) => p.d), at(-28, -40), at(90, 89.9), [0, 0, 1] as V3, [0, 0, -1] as V3];
+    for (const d of spots)
+      for (let h = 0; h < 24; h += 0.25) {
+        const sun = sunOver(d, h);
+        expect(Math.hypot(...sun)).toBeCloseTo(1, 6);
+        expect(dot(sun, d), `${d} at ${h}`).toBeCloseTo(sunHeight(h), 6);
+        // It moves on smoothly, past midnight too.
+        expect(angle(sun, sunOver(d, (h + 0.25) % 24))).toBeLessThan(0.15);
+      }
   });
 
   test("nothing stands in the road, in the lake or in front of a door", () => {

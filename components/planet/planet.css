@@ -225,6 +225,8 @@ html:has(.planet-walk) { background: #0a0d14; }
 .planet-bottom[hidden] { display: none; }
 .planet-live { width: 100%; display: flex; justify-content: center; }
 .planet-steps { display: flex; align-items: center; justify-content: center; gap: 0.5rem; pointer-events: auto; }
+/* The rugs come in every colour, this orange included. */
+.planet-steps .planet-go { box-shadow: 0 0 0 1.5px rgb(19 24 10 / 0.22), 0 0.375rem 1.125rem -0.25rem rgb(10 13 20 / 0.55); }
 .planet-keys { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0.875rem; border-radius: 999px; background: rgb(10 13 20 / 0.6); font-size: 0.9375rem; }
 .planet-note { padding: 0.625rem 1.125rem; border-radius: 1.375rem; background: rgb(10 13 20 / 0.78); text-align: center; text-wrap: balance; }
 .planet-card {
@@ -270,6 +272,11 @@ html:has(.planet-walk) { background: #0a0d14; }
   .planet-places[data-open="true"] { display: block; top: calc(var(--edge) + 6.625rem); width: 13rem; max-height: calc(100svh - 8.5rem); overflow-y: auto; }
 }
 @media (max-width: 767px) {
+  /* Next to each other from 360 px up: the second row used to land on the planet. */
+  .planet-title { padding-inline: 1.25rem; }
+  .planet-actions { gap: 0.5rem; }
+  .planet-actions .planet-go { min-width: 8.25rem; padding-inline: 0.75rem; }
+  .planet-actions .planet-quiet { padding-inline: 0.75rem; font-size: 0.9375rem; }
   .planet-top { align-items: center; }
   .planet-who span { display: none; }
   .planet-who { padding-right: 0.75rem; }
@@ -279,6 +286,11 @@ html:has(.planet-walk) { background: #0a0d14; }
   .planet-card h2 { font-size: 1.25rem; }
   .planet-card header p { margin-top: 0.125rem; }
   .planet-prose { font-size: 0.9375rem; line-height: 1.45; }
+}
+/* Short phones: the words move up so the planet stays clear of the buttons. */
+@media (max-width: 767px) and (max-height: 780px) {
+  .planet-title { padding-top: 1.75rem; }
+  .planet-title p { font-size: 1rem; line-height: 1.45; }
 }
 @media (prefers-reduced-motion: reduce) {
   .planet-card { animation: none; }

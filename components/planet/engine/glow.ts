@@ -9,13 +9,17 @@ const SOUND = "vec3 sound(highp vec3 c) { return any(equal(floatBitsToUint(c) & 
 const pass = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>, more: THREE.ShaderMaterialParameters = {}) =>
   new THREE.ShaderMaterial({ vertexShader: QUAD, fragmentShader, uniforms, depthTest: false, depthWrite: false, toneMapped: false, ...more });
 
+/** Brightness, colour, how far light spills, and how dark the corners go. The rooms' paint already has its light. */
+export const OUTDOORS = new THREE.Vector4(1.12, 1.1, 0.36, 0.34);
+export const INDOORS = new THREE.Vector4(1, 1.07, 0.42, 0.42);
+
 /**
  * The camera's lens. The planet is drawn with more brightness than a screen can show; whatever is
  * brighter than white (the sun, lamps, windows) spills light over its surroundings, and then
  * everything is fitted back into what a screen can do.
  */
 export class Glow {
-  private picture: THREE.WebGLRenderTarget;
+  picture: THREE.WebGLRenderTarget;
   private steps: THREE.WebGLRenderTarget[];
   private scene = new THREE.Scene();
   private camera = new THREE.Camera();
@@ -49,15 +53,14 @@ export class Glow {
     { blending: THREE.AdditiveBlending, transparent: true },
   );
   private last = pass(
-    `uniform highp sampler2D uMap; uniform sampler2D uGlow; uniform float uTime, uPlain; varying vec2 vUv;
+    `uniform highp sampler2D uMap; uniform sampler2D uGlow; uniform float uTime; uniform vec4 uMood; varying vec2 vUv;
     ${SOUND}
     vec3 screen(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
     void main() {
-      if (uPlain > 0.5) { gl_FragColor = vec4(screen(min(sound(texture2D(uMap, vUv).rgb), vec3(1.0))), 1.0); return; }
-      vec3 c = sound(texture2D(uMap, vUv).rgb) * 1.12 + texture2D(uGlow, vUv).rgb * 0.36;
+      vec3 c = sound(texture2D(uMap, vUv).rgb) * uMood.x + texture2D(uGlow, vUv).rgb * uMood.z;
       // a touch more colour and contrast, then the brightest parts roll off to white
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      c = max(mix(vec3(l), c, 1.1), 0.0);
+      c = max(mix(vec3(l), c, uMood.y), 0.0);
       c = mix(c, c * c * (3.0 - 2.0 * min(c, vec3(1.0))), 0.16 * (1.0 - smoothstep(0.6, 1.0, l)));
       float top = max(c.r, max(c.g, c.b));
       if (top > 0.78) {
@@ -65,13 +68,13 @@ export class Glow {
         c = mix(c * (fit / top), vec3(fit), 1.0 - 1.0 / (0.16 * (top - fit) + 1.0));
       }
       vec2 q = vUv - 0.5;
-      c *= 1.0 - dot(q, q) * 0.34;
+      c *= 1.0 - dot(q, q) * uMood.w;
       c = screen(c);
       // fine grain, so soft skies don't show bands
       c += (fract(sin(dot(gl_FragCoord.xy + fract(uTime) * 61.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 200.0;
       gl_FragColor = vec4(c, 1.0);
     }`,
-    { uMap: { value: null }, uGlow: { value: null }, uTime: { value: 0 }, uPlain: { value: 0 } },
+    { uMap: { value: null }, uGlow: { value: null }, uTime: { value: 0 }, uMood: { value: OUTDOORS } },
   );
 
   constructor(private renderer: THREE.WebGLRenderer) {
@@ -100,14 +103,12 @@ export class Glow {
     this.renderer.render(this.scene, this.camera);
   }
 
-  /** `plain` shows the picture as it is, for the rooms: their paint already has its light. */
-  render(scene: THREE.Scene, camera: THREE.Camera, time: number, plain = false) {
+  render(scene: THREE.Scene, camera: THREE.Camera, time: number, mood: THREE.Vector4) {
     const { renderer, picture, steps, down, up, last } = this, clear = renderer.autoClear;
     renderer.setRenderTarget(picture);
     renderer.render(scene, camera);
     last.uniforms.uMap.value = picture.texture;
-    last.uniforms.uPlain.value = plain ? 1 : 0;
-    if (plain) return this.draw(last, null);
+    last.uniforms.uMood.value = mood;
     let from = picture;
     steps.forEach((to, i) => {
       down.uniforms.uMap.value = from.texture;

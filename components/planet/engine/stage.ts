@@ -7,8 +7,9 @@ import { roomOf, type RoomId } from "@/lib/planet/rooms";
 import type { Stroll } from "@/lib/planet/stroll";
 import { flat, turned } from "@/lib/planet/land";
 import type { BotLook } from "./bot";
-import { Glow } from "./glow";
+import { Glow, INDOORS, OUTDOORS } from "./glow";
 import { Hall, type HallKit } from "./hall";
+import { Mirror, roomLit } from "./indoors";
 import { Outdoors } from "./outdoors";
 import type { Assets } from "./parts";
 import { planetLit, shared } from "./shade";
@@ -25,6 +26,7 @@ export class Stage {
   private kit: HallKit;
   /** Only where there's power to spare; phones draw straight to the screen. */
   private glow: Glow | null = null;
+  private mirror: Mirror | null = null;
   private ratio: number;
   private slow = 0;
   private dragged = 0;
@@ -40,13 +42,14 @@ export class Stage {
     this.renderer.setPixelRatio(this.ratio);
     if (!low) {
       this.glow = new Glow(this.renderer);
+      this.mirror = new Mirror();
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFShadowMap;
     }
     const eyes = new THREE.MeshBasicMaterial({ color: "#8ff0e6", toneMapped: false }), bulb = new THREE.MeshBasicMaterial({ color: "#ff8a45", toneMapped: false });
     const paint = { map: assets.robotPaint }, visor = { color: "#141a1c", specular: "#8fa6a8", shininess: 60 };
     const outside: BotLook = { shell: planetLit(new THREE.MeshLambertMaterial(paint)), glass: planetLit(new THREE.MeshPhongMaterial(visor)), eyes, bulb };
-    const indoors: BotLook = { shell: new THREE.MeshLambertMaterial(paint), glass: new THREE.MeshPhongMaterial(visor), eyes, bulb };
+    const indoors: BotLook = { shell: roomLit(new THREE.MeshLambertMaterial(paint)), glass: roomLit(new THREE.MeshPhongMaterial(visor)), eyes, bulb };
     this.outdoors = new Outdoors(visit, assets, outside, { low, reduced });
     this.kit = { gltf: new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), images: new THREE.TextureLoader(), robot: assets.robot, look: indoors, low, reduced, font };
     visit.ready = (id) => this.hall(id) instanceof Hall;
@@ -65,8 +68,14 @@ export class Stage {
       hall.resize(this.canvas.clientWidth || 1, this.canvas.clientHeight || 1);
       hall.arrive(this.visit);
       this.tone(true);
-      await this.renderer.compileAsync(hall.scene, hall.camera).catch(() => {});
+      // Compiled for where it will be drawn, so walking in doesn't stutter.
+      this.renderer.setRenderTarget(this.glow?.picture ?? null);
+      const compiled = this.renderer.compileAsync(hall.scene, hall.camera);
+      this.renderer.setRenderTarget(null);
       this.tone(this.inside !== null);
+      await compiled.catch(() => {});
+      // The window may have changed shape meanwhile.
+      hall.resize(this.canvas.clientWidth || 1, this.canvas.clientHeight || 1);
       this.halls.set(id, hall);
       const extra = [...this.halls].filter(([k, h]) => h instanceof Hall && k !== id && k !== this.inside);
       while (extra.length > (this.opts.low ? 1 : 3)) {
@@ -180,6 +189,7 @@ export class Stage {
     const w = this.canvas.clientWidth || 1, h = this.canvas.clientHeight || 1;
     this.renderer.setSize(w, h, false);
     this.glow?.resize();
+    this.mirror?.resize(this.canvas.width, this.canvas.height);
     this.outdoors.resize(w, h, this.ratio);
     for (const hall of this.halls.values()) if (hall instanceof Hall) hall.resize(w, h);
   }
@@ -201,13 +211,14 @@ export class Stage {
     const hall = room ? this.halls.get(room) : null;
     if (hall instanceof Hall) {
       shared.uTime.value += dt;
-      hall.update(visit, shared.uTime.value, dt);
-      if (this.glow) this.glow.render(hall.scene, hall.camera, 0, true);
+      hall.update(visit, shared.uTime.value, dt, this.canvas.height);
+      if (this.mirror) hall.reflect(renderer, this.mirror);
+      if (this.glow) this.glow.render(hall.scene, hall.camera, shared.uTime.value, INDOORS);
       else renderer.render(hall.scene, hall.camera);
     } else {
       this.outdoors.update(dt);
       const { scene, follow } = this.outdoors;
-      if (this.glow) this.glow.render(scene, follow.camera, shared.uTime.value);
+      if (this.glow) this.glow.render(scene, follow.camera, shared.uTime.value, OUTDOORS);
       else renderer.render(scene, follow.camera);
       this.prepare();
     }
@@ -265,6 +276,7 @@ export class Stage {
       });
     this.halls.clear();
     this.glow?.dispose();
+    this.mirror?.dispose();
     this.renderer.dispose();
   }
 }

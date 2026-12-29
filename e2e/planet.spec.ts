@@ -37,6 +37,39 @@ test.describe("the planet", () => {
     expect(errors).toEqual([]);
   });
 
+  test("is light by day and dark at night by the visitor's clock, outside and in", async ({ page }, testInfo) => {
+    test.slow();
+    // A tiny copy taken right after a frame is drawn. A screenshot takes over a minute without a graphics chip.
+    const brightness = () =>
+      page.locator(".planet-canvas").evaluate(async (canvas: HTMLCanvasElement) => {
+        const g = Object.assign(document.createElement("canvas"), { width: 40, height: 40 }).getContext("2d")!;
+        for (;;) {
+          await new Promise(requestAnimationFrame);
+          g.drawImage(canvas, 0, 0, 40, 40);
+          const light = g.getImageData(0, 0, 40, 40).data.reduce((sum, v, i) => sum + (i % 4 < 3 ? v : 0), 0) / 4800;
+          if (light) return light; // nothing yet: the frame was already handed over
+        }
+      });
+    // The same view at both hours: the planet reads the clock all the time, so it can change on the way.
+    const at = async (hour: number) => {
+      await page.clock.setFixedTime(new Date(2026, 5, 1, hour));
+      return brightness();
+    };
+    const phone = testInfo.project.name === "phone";
+    if (!phone) await page.setViewportSize({ width: 960, height: 640 }); // fewer pixels to draw, same layout
+    await page.clock.setFixedTime(new Date(2026, 5, 1, 10));
+    await page.goto("/");
+    const go = page.getByRole("button", { name: "Start walking" });
+    await expect(go).toBeEnabled({ timeout: 30_000 });
+    const morning = await at(10);
+    expect(await at(2), "outside").toBeLessThan(morning * 0.9);
+    await go.press("Enter"); // with a click the mouse becomes the camera, a moment later
+    await visit(page, "RoboStars", phone);
+    await expect(page.getByRole("button", { name: "Keep walking" })).toBeVisible({ timeout: 60_000 });
+    const night = await at(2);
+    expect(night, "in a hall").toBeLessThan((await at(10)) * 0.8);
+  });
+
   test("walks with the keyboard, and with a finger on a phone", async ({ page }, testInfo) => {
     await start(page);
     const hint = page.getByText(/^(Walk with WASD|Drag to walk)/);

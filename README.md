@@ -38,8 +38,10 @@ A light, retro-futurist "space-age studio": sage and cream, soft 3D clay shapes,
 ### The planet
 
 - **The walking knows nothing about graphics.** `lib/planet/` is plain functions over plain data: the lie of the land, what's in the way, how to get from door to door, and what every stop says. The tests walk every route in milliseconds.
-- **The rooms are modelled in Blender** (`blender/rooms.py`) with only their light baked, so painted edges stay sharp up close. The same script writes `lib/planet/rooms.json`, which tells the walking code where the furniture, screens and stops are.
-- **The scene is three.js without React** (`components/planet/engine/`): `outdoors.ts` is the planet, `hall.ts` a room, and `stage.ts` switches between them and loads a room while you're still walking up to it. The materials ask which side of the planet they're on, so day, dusk and night sweep across it.
+- **The rooms are modelled in Blender** (`blender/rooms.py`) with only their light baked, so painted edges stay sharp up close. The same script writes `lib/planet/rooms.json`, which tells the walking code where the furniture, screens, windows and stops are.
+- **The planet keeps your time** (`lib/planet/sun.ts`). The sun stands where your device's clock says it should: morning in the morning, stars and lit windows at two at night. It goes along with you, so it's the same time at every door.
+- **It's the same hour inside as outside** (`components/planet/engine/indoors.ts`). Blender bakes each room's light twice, once for what comes in from outside and once for the lamps, and the browser mixes the two by how high the sun is: daylight, sunset, or moonlight with the lamps on. It also adds your robot's shadow in the sun, the beams with dust in them, a floor that reflects the room, and the view outside. Phones work out the shine on the floor instead of drawing the room twice.
+- **The scene is three.js without React** (`components/planet/engine/`): `outdoors.ts` is the planet, `hall.ts` a room, and `stage.ts` switches between them and loads a room while you're still walking up to it. The materials ask how high the sun is over them, so day, dusk and night each have their place on the globe.
 - **The words are ordinary HTML** (`Hud.tsx`) from `lib/content.ts`, so they work with a keyboard and a screen reader. Sounds are synthesised in `sound.ts`; there are no audio files.
 
 ### The regular page
@@ -96,7 +98,7 @@ The planet, its buildings, the robot and the devices are modelled by Python in `
 ```bash
 npm run models                                                        # full quality
 blender -b --factory-startup -P blender/build.py -- preview world     # just renders, into blender/out
-blender -b --factory-startup -P blender/build.py -- rooms room=sms    # one room, then node blender/pack.mjs
+blender -b --factory-startup -P blender/build.py -- rooms room=sms    # one room, then node blender/pack.mjs room-sms
 blender -b --factory-startup -P blender/build.py -- sky preview       # clouds, balloons, airship and birds
 blender -b --factory-startup -P blender/build.py -- garden preview    # trees, bushes, benches, lamps and stones
 ```
@@ -113,7 +115,7 @@ npx playwright install chromium   # once
 npm run test:e2e                  # or PW_CHANNEL=chrome npm run test:e2e to use your installed Chrome
 ```
 
-For the planet they walk every route between the doors and down every hall, check that nobody gets through a wall, then go through it in a browser by keyboard and by touch, and check that it ends with a way to write to Hanna and hands over to `/site` without WebGL. For the regular page they check that it loads without errors and starts the 3D, survives without WebGL, never scrolls sideways, fits tablets and small laptops, and that the current-section marker, the 404 page, Night shift, build-a-bot, Copy email, the midnight badge, reduced motion, the SEO endpoints, the JSON-LD and the security headers all work.
+For the planet they walk every route between the doors and down every hall, check that nobody gets through a wall and that the hour is the visitor's own, then go through it in a browser by keyboard and by touch, and check that it ends with a way to write to Hanna and hands over to `/site` without WebGL. For the regular page they check that it loads without errors and starts the 3D, survives without WebGL, never scrolls sideways, fits tablets and small laptops, and that the current-section marker, the 404 page, Night shift, build-a-bot, Copy email, the midnight badge, reduced motion, the SEO endpoints, the JSON-LD and the security headers all work.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs lint, typecheck, build and these tests on every pull request and on every push to `production`.
 
