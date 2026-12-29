@@ -433,6 +433,29 @@ def bake(objs, name, size, samples, buried_by=(), movers=(), light_only=False):
     return img
 
 
+def smooth_out(path):
+    """Takes the grain out of a light bake. The browser magnifies it, so any left over shows as blotches on the walls."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene, img = bpy.context.scene, bpy.data.images.load(path)
+    cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    tree = bpy.data.node_groups.new("clean", "CompositorNodeTree")
+    tree.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+    scene.compositing_node_group = tree
+    source, clean, out = (tree.nodes.new(k) for k in ("CompositorNodeImage", "CompositorNodeDenoise", "NodeGroupOutput"))
+    source.image = img
+    tree.links.new(source.outputs["Image"], clean.inputs["Image"])
+    tree.links.new(clean.outputs["Image"], out.inputs[0])
+    r = scene.render
+    r.resolution_x, r.resolution_y = img.size
+    r.engine, r.use_compositing, r.dither_intensity = "BLENDER_WORKBENCH", True, 1.0
+    scene.view_settings.view_transform = "Standard"
+    r.image_settings.file_format, r.image_settings.color_mode = "PNG", "RGB"
+    r.filepath = path.replace(".png", "-clean.png")
+    bpy.ops.render.render(write_still=True)
+
+
 def on_plinth(ob):
     while ob:
         if ob.name.startswith("at_") and ob.name not in ("at_boat", "at_dish"):
@@ -646,14 +669,23 @@ def job_devices():
 def light_up(lights, dim=1.0):
     """Area lights instead of glowing meshes: the same look with far less noise in the bake."""
     out = []
+    colors = {"day": "#fff9ef", "point": "#ffdcae", "lamp": "#fff1dc", "cove": "#ffe3bd", "sky": "#dcecff", "screen": "#e6f1ff"}
     for i, (kind, loc, rot, w, h, power) in enumerate(lights):
+        if kind == "sun":
+            lamp = bpy.data.lights.new("daylight", "SUN")
+            lamp.energy, lamp.angle, lamp.color = power * dim, math.radians(1.1), linear(w)[:3]
+            ob = bpy.data.objects.new("daylight", lamp)
+            ob.rotation_euler = Vector(loc).to_track_quat("-Z", "Y").to_euler()
+            bpy.context.scene.collection.objects.link(ob)
+            out.append(ob)
+            continue
         lamp = bpy.data.lights.new(f"light_{i}", "POINT" if kind == "point" else "AREA")
         if kind == "point":
             lamp.shadow_soft_size = w
         else:
             lamp.shape, lamp.size, lamp.size_y = "RECTANGLE", w, h
         lamp.energy = power * dim
-        lamp.color = linear("#fff9ef" if kind == "day" else "#ffdcae" if kind == "point" else "#fff1dc")[:3]
+        lamp.color = linear(colors[kind])[:3]
         ob = bpy.data.objects.new(f"light_{i}", lamp)
         ob.location, ob.rotation_euler = loc, rot
         bpy.context.scene.collection.objects.link(ob)
@@ -676,10 +708,13 @@ def job_rooms():
             continue
         solid, glow = join(r.solid, name), join(r.glow, f"{name}_glow")
         # The bake can only store up to 1, so it is made darker and three.js turns it back up.
-        light_up(r.lights, 1.0 if "preview" in ARGS else rooms.DIM)
+        lights = light_up(r.lights, 1.0 if "preview" in ARGS else rooms.DIM)
         glow.visible_shadow = False
+        # The sun only comes in through the windows, not the doors.
+        for y in (-0.5, rooms.L + 0.5):
+            kit.box((4, 0.05, 5), "dark", loc=(0, y, 2.2), bevel=0).name = "shutter"
         if "preview" in ARGS:
-            for m, v in (("lamp", 3.0), ("day", 2.0)):
+            for m, v in (("lamp", 3.0),):
                 bsdf = next(n for n in mat(m).node_tree.nodes if n.type == "BSDF_PRINCIPLED")
                 bsdf.inputs["Emission Color"].default_value = bsdf.inputs["Base Color"].default_value
                 bsdf.inputs["Emission Strength"].default_value = v
@@ -687,16 +722,29 @@ def job_rooms():
             continue
         glow.hide_render = True
         unwrap([solid], margin=0.002, angle=60)
-        img = bake([solid], f"room-{name}", 1024 if QUICK else 2048, 512, light_only=True)
-        del img
+        # Two pictures: what comes in from outside, and what the lamps do. The browser mixes them by the hour.
+        for part, wanted in (("day", True), ("lamps", False)):
+            for (kind, *_), ob in zip(r.lights, lights):
+                ob.hide_render = (kind in rooms.OUTSIDE) != wanted
+            bake([solid], f"room-{name}-{part}", 1024 if QUICK else 2048, 512, light_only=True)
         for m in solid.data.materials:
             m.use_backface_culling = True
         export(os.path.join(OUT, f"room-{name}.glb"), [solid, glow])
+        for part in ("day", "lamps"):
+            smooth_out(os.path.join(OUT, f"room-{name}-{part}.png"))
         print(f"[models] room {name} done", flush=True)
     if not only:
         with open(os.path.join(HERE, "../lib/planet/rooms.json"), "w") as f:
             json.dump({"size": [rooms.W, rooms.L, rooms.H], "door": rooms.DOOR, "dim": rooms.DIM, "rooms": plan}, f, indent=1)
             f.write("\n")
+
+
+def job_smooth():
+    """Only the last step of the rooms: for bakes that are already there."""
+    for name in rooms.ROOMS:
+        if f"room={name}" in ARGS or not any(a.startswith("room=") for a in ARGS):
+            for part in ("day", "lamps"):
+                smooth_out(os.path.join(OUT, f"room-{name}-{part}.png"))
 
 
 def job_sky():
@@ -738,7 +786,7 @@ def job_garden():
         shot("garden", (0, -5.6, 3.3), (0, 0, 0.18), fov=33, size=(1600, 1000), samples=48)
 
 
-JOBS = {"world": job_world, "clouds": job_clouds, "robot": job_robot, "devices": job_devices, "rooms": job_rooms, "sky": job_sky, "garden": job_garden, "egg": job_egg}
+JOBS = {"world": job_world, "clouds": job_clouds, "robot": job_robot, "devices": job_devices, "rooms": job_rooms, "smooth": job_smooth, "sky": job_sky, "garden": job_garden, "egg": job_egg}
 for job in [a for a in ARGS if a in JOBS] or JOBS:
     JOBS[job]()
     print(f"[models] {job} done", flush=True)

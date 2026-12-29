@@ -13,13 +13,26 @@ export type RoomId = keyof typeof plan.rooms;
 export type Screen = { id: string; x: number; y: number; z: number; turn: number; w: number; h: number; r: number; tilt?: number };
 export type Sign = { text: string; x: number; y: number; z: number; turn: number; h: number; color: string };
 export type Stop = { id: string; x: number; z: number; look: number[] };
-export type RoomPlan = { screens: Screen[]; signs: Sign[]; bots: { x: number; z: number; turn: number }[]; stops: Stop[]; blocks: number[][]; gate?: number };
+export type Pane = { x: number; y: number; z: number; w: number; h: number };
+export type RoomPlan = {
+  screens: Screen[];
+  signs: Sign[];
+  bots: { x: number; z: number; turn: number }[];
+  stops: Stop[];
+  blocks: number[][];
+  windows: Pane[];
+  /** Which way the sun is, and what the floor is made of. */
+  sun: number[];
+  floor: "planks" | "checker";
+  gate?: number;
+};
 
 export const [WIDTH, LENGTH, HEIGHT] = plan.size;
-const [DOOR_WIDTH] = plan.door;
+export const DOOR = plan.door;
+const [DOOR_WIDTH] = DOOR;
 /** How much darker than life the light was baked. */
 export const DIM = plan.dim;
-export const roomOf = (id: PlaceId): RoomPlan | null => (plan.rooms as Record<string, RoomPlan>)[id] ?? null;
+export const roomOf = (id: PlaceId): RoomPlan | null => (plan.rooms as unknown as Record<string, RoomPlan>)[id] ?? null;
 
 // ---------------------------------------------------------------- what the stops say
 

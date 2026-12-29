@@ -6,14 +6,13 @@ import { floor } from "@/lib/planet/walk";
 import { Bot, type BotLook } from "./bot";
 import { Follow } from "./camera";
 import { Flowers, Particles, Robots, buildGrass, buildGround, stand, v, type Assets } from "./parts";
-import { airMaterial, paintMaterial, paneMaterial, planetLit, shared, skyMaterial, spaceMaterial, waterMaterial } from "./shade";
+import { airMaterial, paintMaterial, paneMaterial, planetLit, shared, skyMaterial, spaceMaterial, turnSun, waterMaterial } from "./shade";
 import { Garden, lake } from "./garden";
 import { Life } from "./life";
 import { Saucer } from "./saucer";
 import { Heavens } from "./sky";
 import { stars } from "./stars";
 
-const DAY = 300; // seconds
 export const BOT = 0.0145;
 const TALL = 0.036; // the robot, in the planet's own size
 
@@ -188,9 +187,7 @@ export class Outdoors {
     follow.update(w, t, dt);
     const cam = follow.camera.position, up = cam.length() - 1;
 
-    // -- the sun goes round, so every place gets its own morning and night
-    const lon = 0.55 + (t / DAY) * Math.PI * 2;
-    const sun = shared.uSun.value.set(Math.sin(lon), Math.cos(lon), 0.62).normalize();
+    const sun = turnSun(w.d);
     shared.uWalker.value.set(...w.d).multiplyScalar(1 + floor(w.d) + follow.aloft * 0.32);
     // Sharp shadows where the visitor is, coarser ones for the whole planet.
     const wide = 0.42 + 0.95 * smooth(0.3, 1.6, up), c = this.sun.shadow.camera;

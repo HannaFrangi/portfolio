@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { RAIL_LAT, ROAD_LAT } from "@/lib/planet/ground";
+import { RAIL_LAT, ROAD_LAT, type V3 } from "@/lib/planet/ground";
+import { hourOf, sunOver } from "@/lib/planet/sun";
 
 /**
  * Light for a planet you can see all of. The usual lamps don't know that a wall on the far side is
@@ -13,6 +14,9 @@ export const shared = {
   uWalker: { value: new THREE.Vector3(0, 9, 0) },
   uNoise: { value: noiseTable() },
 };
+
+/** Puts the sun where the visitor's own clock says it is, for someone standing at `d`. */
+export const turnSun = (d: V3) => shared.uSun.value.set(...sunOver(d, hourOf(new Date())));
 
 const HASH = "float h31(vec3 p) { p = fract(p * 0.3183099 + vec3(0.11, 0.17, 0.13)); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }";
 /** Random numbers in a block of 32 a side, for the shaders to blend between: one look-up instead of eight sums. */
@@ -34,7 +38,7 @@ function noiseTable() {
   return table;
 }
 
-const lin = (hex: string, k = 1) => {
+export const lin = (hex: string, k = 1) => {
   const c = new THREE.Color(hex);
   return `vec3(${[c.r, c.g, c.b].map((v) => (v * k).toFixed(4)).join(",")})`;
 };
@@ -93,7 +97,7 @@ export function planetLit<M extends THREE.MeshLambertMaterial | THREE.MeshPhongM
   return material;
 }
 
-const NOISE = `
+export const NOISE = `
 uniform highp sampler3D uNoise;
 ${HASH}
 float vn(vec3 x) { vec3 i = floor(x), f = x - i; return texture(uNoise, (i + f * f * (3.0 - 2.0 * f) + 0.5) / 32.0).r; }
@@ -143,10 +147,11 @@ export function groundMaterial(craters: THREE.Vector4[], sites: THREE.Vector3[],
 
       float n3 = ${fine ? "vn(p * 118.0) * 0.6 + vn(p * 260.0) * 0.4" : "0.5"};
 
-      // rock
-      vec3 rock = mix(${lin("#978479")}, ${lin("#574c50")}, smoothstep(0.3, 0.7, n1));
-      rock = mix(rock, ${lin("#b39c87")}, smoothstep(0.52, 0.8, n2) * 0.45);
-      rock *= 0.8 + n3 * 0.4;
+      // desert: warm sand blown into ripples, redder where it lies deep
+      vec3 rock = mix(${lin("#e2b67f")}, ${lin("#cf9465")}, smoothstep(0.3, 0.66, n1));
+      rock = mix(rock, ${lin("#f1d09a")}, smoothstep(0.45, 0.85, n2) * 0.5);
+      float dune = sin(dot(p, vec3(61.0, 34.0, 88.0)) + n1 * 26.0 + n2 * 5.0);
+      rock *= (0.9 + n3 * 0.2) * (0.97 + 0.07 * dune * dune * dune);
       float dead = 1.0 - alive;
       for (int i = 0; i < ${CRATERS}; i++) {
         vec3 q = p - uCrater[i].xyz; float d = length(q) / uCrater[i].w;
@@ -410,7 +415,7 @@ export function airMaterial() {
 }
 
 /** The colour of the air in a direction: `el` is the height over the horizon, `near` how close to the sun, `s` the hour. */
-const AIR = `
+export const AIR = `
 vec3 airAt(float el, float near, float s) {
   float up = clamp(el, 0.0, 1.3), low = exp(-up * 3.4);
   vec3 day = mix(mix(${lin("#2a86cf")}, ${lin("#8ed6f0")}, exp(-up * 1.5)), ${lin("#fff0d2")}, pow(low, 2.2) * 0.9);
@@ -496,7 +501,9 @@ export function cloudMaterial() {
     emissive: `
       vec3 dim = ${lin("#46536f", 0.6)} * (1.25 - 0.85 * under);
       vec3 ember = mix(${lin("#ffb489", 0.62)}, ${lin("#c9788c", 0.6)}, under);
-      totalEmissiveRadiance = vColor.rgb * mix(dim, mix(ember, mix(vec3(0.82, 0.84, 0.87), vec3(0.36, 0.45, 0.6), under), smoothstep(0.12, 0.5, pSun)), awake);`,
+      totalEmissiveRadiance = vColor.rgb * mix(dim, mix(ember, mix(vec3(0.82, 0.84, 0.87), vec3(0.36, 0.45, 0.6), under), smoothstep(0.12, 0.5, pSun)), awake);
+      // From space it's their bright tops you see, which need no help.
+      totalEmissiveRadiance *= 1.0 - 0.66 * smoothstep(1.4, 2.8, length(cameraPosition));`,
   });
 }
 

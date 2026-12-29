@@ -2,17 +2,19 @@ import * as THREE from "three";
 import type { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { drawReevu } from "@/components/three/reevu-screen";
 import { currently, education, experience } from "@/lib/content";
-import { clamp, smooth } from "@/lib/planet/ground";
-import { DIM, HEIGHT, LENGTH, WIDTH, roomOf, turnBetween, type RoomId, type Screen, type Sign, type Visitor } from "@/lib/planet/rooms";
+import { clamp, dot, smooth, type V3 } from "@/lib/planet/ground";
+import { DIM, DOOR, HEIGHT, LENGTH, WIDTH, roomOf, turnBetween, type RoomId, type Screen, type Sign, type Visitor } from "@/lib/planet/rooms";
 import type { Stroll } from "@/lib/planet/stroll";
 import { Bot, type BotLook } from "./bot";
+import { Beams, enter, glassMaterial, indoor, outlook, roomMaterial, setHour, type Mirror } from "./indoors";
 import { Crowd } from "./parts";
+import { turnSun } from "./shade";
 
 export type HallKit = { gltf: GLTFLoader; images: THREE.TextureLoader; robot: THREE.Object3D; look: BotLook; low: boolean; reduced: boolean; font: string };
 
 const BOT = 0.5;
 /** A little more light than Blender gave the rooms. */
-const BRIGHT = 1.32;
+const BRIGHT = 1.72;
 
 /** Which capture hangs in which frame. `crop` picks one photo out of a page: x, y, width, height in 0..1 from the top left. */
 const PICTURES: Partial<Record<RoomId, Record<string, { file: string; crop?: [number, number, number, number] }>>> = {
@@ -40,10 +42,17 @@ export class Hall {
   private bot: Bot;
   private others: { bot: Bot; x: number; z: number; wave: number }[] = [];
   private shades: THREE.Mesh[] = [];
+  private signs: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[] = [];
   private scrolling: Scrolling[] = [];
   private gate: { panels: THREE.Mesh[]; lamp: THREE.MeshBasicMaterial; open: number } | null = null;
   private grime: { g: CanvasRenderingContext2D; map: THREE.CanvasTexture; last: [number, number] } | null = null;
   private bubbles: Crowd | null = null;
+  private beams: Beams;
+  private around: THREE.HemisphereLight;
+  private lamp: THREE.DirectionalLight;
+  /** Things that don't know the hour by themselves, with their colour by day. */
+  private screens: { of: THREE.MeshBasicMaterial; color: THREE.Color }[] = [];
+  private paints: { of: THREE.MeshBasicMaterial; color: THREE.Color }[] = [];
   private trash: { dispose(): void }[] = [];
   private raycaster = new THREE.Raycaster();
   private m = new THREE.Matrix4();
@@ -69,20 +78,21 @@ export class Hall {
         return t;
       });
     const files = [...new Set(Object.values(PICTURES[id] ?? {}).map((p) => p.file))];
-    const [room, light, ...maps] = await Promise.all([
+    const [room, day, lamps, ...maps] = await Promise.all([
       gltf.loadAsync(`/models/room-${id}.glb`).then((g) => g.scene),
-      texture(`/models/room-${id}${low ? "-sm" : ""}.webp`),
+      texture(`/models/room-${id}-day${low ? "-sm" : ""}.webp`),
+      texture(`/models/room-${id}-lamps.webp`),
       ...files.map((f) => texture(`/textures/${f}${low && f !== "portrait" ? "-sm" : ""}.webp`)),
     ]);
-    light.flipY = false;
-    return new Hall(id, kit, room, light, new Map(files.map((f, i) => [f, maps[i]])));
+    day.flipY = lamps.flipY = false;
+    return new Hall(id, kit, room, day, lamps, new Map(files.map((f, i) => [f, maps[i]])));
   }
 
-  private constructor(readonly id: RoomId, private kit: HallKit, room: THREE.Object3D, light: THREE.Texture, maps: Map<string, THREE.Texture>) {
+  private constructor(readonly id: RoomId, private kit: HallKit, room: THREE.Object3D, day: THREE.Texture, lamps: THREE.Texture, maps: Map<string, THREE.Texture>) {
     const plan = (this.plan = roomOf(id)!);
     const { scene } = this;
     scene.background = new THREE.Color("#1c1a16");
-    this.trash.push(light, ...maps.values());
+    this.trash.push(day, lamps, ...maps.values());
 
     // -- the room: plain colours times the baked light
     const glow = room.getObjectByName(`${id}_glow`);
@@ -92,16 +102,25 @@ export class Hall {
       const from = mesh.material as THREE.MeshStandardMaterial;
       let lit = false;
       for (let p: THREE.Object3D | null = mesh; p; p = p.parent) lit ||= p === glow;
-      const color = from.color.clone().multiplyScalar(lit ? 1 : BRIGHT / DIM);
-      mesh.material = lit ? new THREE.MeshBasicMaterial({ color, toneMapped: false }) : new THREE.MeshBasicMaterial({ color, map: light, dithering: true });
+      // Lamps are brighter than white where there's a lens to make them glow.
+      const color = from.color.clone().multiplyScalar(lit ? (kit.low ? 1 : 1.7) : BRIGHT / DIM);
+      mesh.material = lit ? new THREE.MeshBasicMaterial({ color, toneMapped: false }) : from.name === "mirror" ? glassMaterial() : roomMaterial(color, day, lamps, plan.floor, !kit.low);
       this.trash.push(mesh.geometry, mesh.material);
     });
-    scene.add(room);
+    this.beams = new Beams(plan, !kit.low);
+    const outside = outlook(plan, DOOR, !kit.low);
+    scene.add(room, outside, this.beams.group);
+    for (const g of [outside, this.beams.group])
+      g.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.geometry) this.trash.push(mesh.geometry, mesh.material as THREE.Material);
+      });
 
     // -- lamps for whatever moves; the room brought its own light
-    const lamp = new THREE.DirectionalLight("#fff3df", 1.5);
-    lamp.position.set(1.5, 6, 3);
-    scene.add(lamp, new THREE.HemisphereLight("#fff8ec", id === "about" ? "#7d5f4c" : "#cdb79a", id === "about" ? 1.5 : 1.9));
+    this.lamp = new THREE.DirectionalLight("#fff3df");
+    this.lamp.position.set(1.5, 6, 3);
+    this.around = new THREE.HemisphereLight("#fff8ec", id === "about" ? "#7d5f4c" : "#cdb79a");
+    scene.add(this.lamp, this.around);
 
     this.bot = new Bot(kit.robot, kit.look, false);
     this.bot.group.scale.setScalar(BOT);
@@ -119,7 +138,8 @@ export class Hall {
     });
 
     for (const s of plan.screens) this.hang(s, maps);
-    for (const s of plan.signs) scene.add(this.sign(s));
+    this.signs = plan.signs.map((s) => this.sign(s));
+    scene.add(...this.signs);
     if (plan.gate !== undefined) this.addGate(plan.gate);
     if (id === "sms") this.addGrime();
   }
@@ -172,10 +192,12 @@ export class Hall {
       back.position.z = -0.01;
       mesh.add(back);
       this.trash.push(back.material);
+      this.screens.push({ of: back.material, color: back.material.color.clone() });
     }
     mesh.position.set(s.x, s.y, s.z);
     mesh.rotation.set(s.tilt ?? 0, s.turn, 0, "YXZ");
     this.scene.add(mesh);
+    this.screens.push({ of: mesh.material, color: mesh.material.color.clone() });
     const stop = this.plan.stops.reduce((a, b) => (Math.hypot(b.look[0] - s.x, b.look[1] - s.z) < Math.hypot(a.look[0] - s.x, a.look[1] - s.z) ? b : a));
     this.targets.push({ mesh, stop: stop.id });
     this.trash.push(map, mesh.geometry, mesh.material);
@@ -250,6 +272,9 @@ export class Hall {
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, toneMapped: false }));
     mesh.position.set(s.x, s.y, s.z);
     mesh.rotation.y = s.turn;
+    // However dark its paint is, lit up it's about as bright as the next one.
+    const paint = new THREE.Color(s.color);
+    mesh.userData.lit = new THREE.Color().setScalar(Math.min(5, 0.72 / Math.max(paint.r, paint.g, paint.b)));
     this.trash.push(map, mesh.geometry, mesh.material);
     return mesh;
   }
@@ -264,6 +289,7 @@ export class Hall {
     const bar = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.12, 0.05).translate(0, 3.1, z + 0.31), lamp);
     this.scene.add(...panels, bar);
     this.gate = { panels, lamp, open: 0 };
+    this.paints.push({ of: glass, color: glass.color.clone() });
     this.trash.push(glass, lamp, bar.geometry, ...panels.map((p) => p.geometry));
   }
 
@@ -289,6 +315,7 @@ export class Hall {
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(WIDTH, LENGTH).rotateX(-Math.PI / 2).translate(0, 0.012, -LENGTH / 2), new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false }));
     this.scene.add(mesh);
     this.grime = { g, map, last: [0, -1] };
+    this.paints.push({ of: mesh.material, color: mesh.material.color.clone() });
     this.bubbles = new Crowd(new THREE.SphereGeometry(1, 20, 14), bubbleMaterial(), 40);
     this.bubbles.mesh.renderOrder = 3;
     this.scene.add(this.bubbles.mesh);
@@ -341,6 +368,8 @@ export class Hall {
     this.portrait = w < h;
     this.camera.fov = this.portrait ? 68 : 52;
     this.camera.updateProjectionMatrix();
+    // Seen up close on a tall screen, a long sign has to be smaller to be read whole.
+    for (const s of this.signs) s.scale.setScalar(this.portrait ? Math.min(1, (Math.abs(s.position.x) > 4 ? 3.7 : 4.6) / s.geometry.parameters.width) : 1);
   }
 
   /** Puts the camera behind the visitor straight away, for walking in. */
@@ -415,7 +444,27 @@ export class Hall {
   }
   private toward: [number, number] = [0, -LENGTH];
 
-  update(visit: Stroll, t: number, dt: number) {
+  /** The floor's reflection, drawn before the hall itself. Beams aren't solid, so they stay out of it. */
+  reflect(renderer: THREE.WebGLRenderer, mirror: Mirror) {
+    mirror.render(renderer, this.scene, this.camera, this.bubbles ? [this.beams.group, this.bubbles.mesh] : [this.beams.group]);
+  }
+
+  /** The same hour in here as outside the door. */
+  private light(d: V3) {
+    const { day, night } = setHour(dot(d, turnSun(d).toArray())), level = indoor.uLevel.value;
+    this.around.color.copy(WARM).lerp(DAYLIGHT, day);
+    this.around.intensity = (this.id === "about" ? 1.5 : 1.9) * (0.78 + 0.22 * day - 0.46 * night);
+    this.lamp.intensity = 1.25 + 0.25 * day - 0.35 * night;
+    // The screens shine by themselves, only not as hard in the dark.
+    for (const s of this.screens) s.of.color.copy(s.color).multiplyScalar(1 - 0.3 * night);
+    for (const p of this.paints) p.of.color.copy(p.color).multiply(level);
+    // Signs are paint by day and light up after dark.
+    for (const s of this.signs) s.material.color.copy(level).lerp(s.userData.lit as THREE.Color, night);
+  }
+
+  update(visit: Stroll, t: number, dt: number, tall: number) {
+    // Every frame, because another hall may have finished loading meanwhile and they share these.
+    enter(this.plan);
     const v: Visitor = visit.visitor, { reduced } = this.kit;
     this.walking += ((v.speed > 0.2 ? 1 : 0) - this.walking) * (1 - Math.exp(-dt * 10));
     const { group } = this.bot;
@@ -432,6 +481,9 @@ export class Hall {
       o.bot.update(t + o.z, dt, { stride: 0, walking: 0, waving: smooth(0, 0.4, o.wave) });
     }
     this.follow(visit, dt);
+    this.light(visit.walker.d);
+    indoor.uBody.value.set(v.x, group.position.y, v.z, 0);
+    this.beams.update(this.camera, tall);
 
     // -- the screens scroll while you stand at them
     for (const s of this.scrolling) {
@@ -467,6 +519,7 @@ export class Hall {
 }
 
 const GREEN = new THREE.Color("#7fbf4a");
+const DAYLIGHT = new THREE.Color("#fff8ec"), WARM = new THREE.Color("#ffd9a8");
 
 function canvasTexture(c: HTMLCanvasElement) {
   const t = new THREE.CanvasTexture(c);
@@ -494,16 +547,17 @@ const shadeMaterial = () =>
 
 const bubbleMaterial = () =>
   new THREE.ShaderMaterial({
+    uniforms: { uLevel: indoor.uLevel },
     transparent: true,
     depthWrite: false,
     vertexShader: "varying vec3 vN; varying vec3 vV; void main() { vec4 p = modelViewMatrix * instanceMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * mat3(instanceMatrix) * normal); vV = normalize(-p.xyz); gl_Position = projectionMatrix * p; }",
     fragmentShader: `
-      varying vec3 vN; varying vec3 vV;
+      varying vec3 vN; varying vec3 vV; uniform vec3 uLevel;
       void main() {
         float rim = pow(1.0 - max(dot(normalize(vN), normalize(vV)), 0.0), 2.2);
         vec3 film = 0.75 + 0.25 * cos(6.283 * (vN.y * 0.7 + vec3(0.0, 0.33, 0.67)));
         float shine = smoothstep(0.93, 0.97, dot(normalize(vN), normalize(vec3(-0.5, 0.7, 0.6))));
-        gl_FragColor = vec4(mix(film, vec3(1.0), shine), rim * 0.75 + shine * 0.9 + 0.05);
+        gl_FragColor = vec4(mix(film * uLevel, vec3(1.0), shine), rim * 0.75 + shine * 0.9 + 0.05);
         #include <colorspace_fragment>
       }`,
   });
