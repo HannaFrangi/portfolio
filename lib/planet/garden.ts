@@ -1,5 +1,5 @@
-import { LAKE, ROAD_LAT, angle, at, height, noise, step, type V3 } from "./ground";
-import { TREES, flat, gateOf, greenAt, open } from "./land";
+import { LAKE, ROAD_LAT, angle, at, cross, height, noise, step, type V3 } from "./ground";
+import { TREES, flat, gateOf, greenAt, open, turned } from "./land";
 import { PLACES } from "./places";
 
 /** Where everything small stands. Benches, signs and logs are in the way; the rest isn't. */
@@ -62,5 +62,33 @@ export const LILIES = shore(0.35, 0.86, 60, (h) => h < -0.026).slice(0, 15).map(
 export const wild = (n: number) =>
   spots(n * 16, (d) => open(d, 0.004) && greenAt(d) > 0.6 && height(d) < 0.045 && noise(d[0] * 6 + 5, d[1] * 6, d[2] * 6 + 2) > 0.06, n).map((d) => ({ ...plant(d, 0.006, 0.0105), tint: Math.min(0.999, Math.max(0, noise(d[0] * 3.3, d[1] * 3.3 + 6, d[2] * 3.3) * 0.9 + 0.5 + (random() - 0.5) * 0.12)) }));
 
-/** The things that are in the way, and how wide they are. */
-export const SOLID = [...BENCHES.map((p) => ({ d: p.d, r: 0.021 })), ...SIGNS.map((p) => ({ d: p.d, r: 0.003 })), ...LOGS.map((p) => ({ d: p.d, r: 0.022 })), ...ROCKS.filter((p) => p.size > 0.1).map((p) => ({ d: p.d, r: p.size * 0.13 }))];
+/** Street lamps, halfway between the buildings and either side of them. */
+export const LAMPS = Array.from({ length: 12 }, (_, i) => at(i * 30 + 15, 12));
+
+/** Big ones by the road, to bounce on. */
+export const BOUNCERS: Plant[] = [-13, 31, 52, 86, 119, 164, 219, 271, 297, 337]
+  .map((lon, i) => ({ d: byTheRoad(lon, i % 2 ? -4.6 : 3.9), size: 0.14, turn: i * 2.4 }))
+  .filter(({ d }) => open(d, 0.004) && clear(d, 0.032) && [...BENCHES, ...SIGNS, ...FENCES, ...LOGS].every((p) => angle(p.d, d) > 0.056) && [...LAMPS.map((l) => ({ d: l, size: 0 })), ...ROCKS].every((p) => angle(p.d, d) > 0.03 + p.size * 0.13));
+
+/**
+ * The things that are in the way: how wide, how tall, and for a long thin one which way it runs and how far
+ * from its middle. `top` is how high someone stands on it, if they can, and `edge` how high it still is at
+ * its edge. `i` is its place in its own list; the big mushrooms come after the small ones.
+ */
+export type Solid = { kind: "bench" | "sign" | "log" | "rock" | "fence" | "lamp" | "mushroom"; i: number; d: V3; r: number; high: number; run: V3 | null; half: number; top: number | null; edge: number };
+type Shape = { r: number; high: number; half?: number; run?: V3; top?: number; edge?: number };
+const solid = <P extends { d: V3 }>(kind: Solid["kind"], all: P[], shape: (p: P) => Shape, from = 0): Solid[] =>
+  all.map((p, i) => {
+    const { r, high, half = 0, run = null, top = null, edge = top ?? 0 } = shape(p);
+    return { kind, i: from + i, d: p.d, r, high, half, run, top, edge };
+  });
+const across = (p: Plant) => flat(p.d, cross(p.d, p.face!));
+export const SOLID: Solid[] = [
+  ...solid("bench", BENCHES, (p) => ({ r: 0.0065, half: 0.0145, run: across(p), high: 0.024, top: 0.0118 })),
+  ...solid("sign", SIGNS, () => ({ r: 0.003, high: 0.04 })),
+  ...solid("log", LOGS, ({ d, size, turn }) => ({ r: size * 0.09, half: size * 0.18, run: turned(d, flat(d, [0, 0, 1]), -turn), high: size * 0.2, top: size * 0.16 - 0.0015 })),
+  ...solid("rock", ROCKS, ({ size }) => ({ r: size * 0.13, high: size * 0.1, top: size * 0.093 - 0.002, edge: size * 0.055 - 0.001 })).filter((o) => ROCKS[o.i].size > 0.1),
+  ...solid("fence", FENCES, (p) => ({ r: 0.0025, half: 0.0185, run: across(p), high: 0.019 })),
+  ...solid("lamp", LAMPS.map((d) => ({ d })), () => ({ r: 0.0032, high: 0.075 })),
+  ...solid("mushroom", BOUNCERS, ({ size }) => ({ r: size * 0.1, high: size * 0.235, top: size * 0.235, edge: size * 0.17 }), MUSHROOMS.length),
+];

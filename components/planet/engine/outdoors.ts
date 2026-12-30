@@ -1,14 +1,18 @@
 import * as THREE from "three";
 import { angle, cross, smooth, step, towards, unit, type V3 } from "@/lib/planet/ground";
+import { BUSHES, kindOf } from "@/lib/planet/garden";
+import { TREES, flat, turned } from "@/lib/planet/land";
 import { PLACES, placeOf, type PlaceId } from "@/lib/planet/places";
-import type { Stroll } from "@/lib/planet/stroll";
+import type { Moment, Stroll, Where } from "@/lib/planet/stroll";
 import { floor } from "@/lib/planet/walk";
-import { Bot, type BotLook } from "./bot";
+import { poseOf } from "@/lib/planet/bump";
+import { Balls } from "./balls";
+import { Bot, LYING, type BotLook } from "./bot";
 import { Follow } from "./camera";
-import { Flowers, Particles, Robots, buildGrass, buildGround, stand, v, type Assets } from "./parts";
+import { Crowd, Flowers, Particles, Robots, buildGrass, buildGround, stand, v, type Assets } from "./parts";
 import { airMaterial, paintMaterial, paneMaterial, planetLit, shared, skyMaterial, spaceMaterial, turnSun, waterMaterial } from "./shade";
 import { Garden, lake } from "./garden";
-import { Life } from "./life";
+import { LEAVES, Leaves, Life } from "./life";
 import { Saucer } from "./saucer";
 import { Heavens } from "./sky";
 import { stars } from "./stars";
@@ -17,6 +21,12 @@ export const BOT = 0.0145;
 const TALL = 0.036; // the robot, in the planet's own size
 
 export type Tag = { id: PlaceId; el: HTMLElement };
+
+/** A fat little star, standing up. */
+function star() {
+  const points = Array.from({ length: 10 }, (_, i) => new THREE.Vector2(Math.sin((i / 5) * Math.PI), Math.cos((i / 5) * Math.PI)).multiplyScalar(i % 2 ? 0.5 : 1));
+  return new THREE.ExtrudeGeometry(new THREE.Shape(points), { depth: 0.3, bevelEnabled: false }).translate(0, 0, -0.15);
+}
 
 const strip = (name: string) => name.replace(/[._]?\d*$/, "");
 
@@ -33,9 +43,12 @@ export class Outdoors {
   private sky: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   private robots: Robots;
   private bot: Bot;
+  private balls: Balls;
   private stars: ReturnType<typeof stars>;
   private garden: Garden;
+  private pools: THREE.Vector3[];
   private life: Life;
+  private leaves: Leaves;
   private heavens: Heavens;
   private saucer: Saucer;
   private lifted = new Map<number, number>();
@@ -49,6 +62,8 @@ export class Outdoors {
   private walking = 0;
   private hopped = false;
   private m = new THREE.Matrix4();
+  private tip = new THREE.Matrix4();
+  private sore = new Crowd(star(), new THREE.MeshBasicMaterial({ color: "#ffc22e", toneMapped: false }), 36);
   private raycaster = new THREE.Raycaster();
   private p = new THREE.Vector3();
 
@@ -75,7 +90,9 @@ export class Outdoors {
     this.air = new THREE.Mesh(new THREE.SphereGeometry(1.24, 64, 48), airMaterial());
     this.air.renderOrder = 4;
     this.stars = stars(low ? 1100 : 2600);
-    scene.add(space, this.stars, this.sky, this.air, buildGround(low));
+    const ground = buildGround(low);
+    this.pools = ground.lamps;
+    scene.add(space, this.stars, this.sky, this.air, ground.mesh);
 
     const water = new THREE.Mesh(lake(low), waterMaterial());
     water.renderOrder = 2;
@@ -86,7 +103,8 @@ export class Outdoors {
 
     this.garden = new Garden(assets, opts);
     this.life = new Life(opts);
-    scene.add(this.garden.group, this.life.group);
+    this.leaves = new Leaves(low ? 60 : 160);
+    scene.add(this.garden.group, this.life.group, this.leaves.mesh);
 
     const parts: Record<string, THREE.Material> = { shell: look.shell, glass: look.glass, eyes: look.eyes, bulb: look.bulb };
     this.robots = new Robots(assets.robotLite, (k) => parts[k] ?? look.shell, 12, true);
@@ -95,7 +113,9 @@ export class Outdoors {
     this.bot.group.matrixAutoUpdate = false;
     this.heavens = new Heavens(assets, opts);
     this.saucer = new Saucer(reduced);
-    scene.add(this.bot.group, this.flowers.mesh, this.heavens.group, this.saucer.group, this.dust.points, this.light.points);
+    this.balls = new Balls(visit.balls.length);
+    visit.on(this.felt);
+    scene.add(this.balls.mesh, this.sore.mesh, this.bot.group, this.flowers.mesh, this.heavens.group, this.saucer.group, this.dust.points, this.light.points);
   }
 
   private addBuildings({ world, paint, paintNight }: Assets) {
@@ -170,6 +190,35 @@ export class Outdoors {
     this.launched ??= 0;
   }
 
+  /** What a hit looks like, apart from whoever falls over. */
+  private felt = (m: Moment, where?: Where) => {
+    if (this.opts.reduced || !where) return;
+    const { d, hard, what } = where, p = v(d).multiplyScalar(1 + floor(d) + 0.012);
+    if (m === "whack" || m === "bonk") this.follow.jolt = 1;
+    if (what?.kind === "tree") {
+      const t = TREES[what.i];
+      this.leaves.drop(Math.round((this.opts.low ? 16 : 40) * hard * hard) + 2, t.d, 0.04 * t.size, [0.035 * t.size, 0.1 * t.size], LEAVES[kindOf(t)]);
+    } else if (what?.kind === "bush") this.leaves.drop(2 + Math.round(hard * 5), BUSHES[what.i].d, 0.016, [0.006, 0.022], LEAVES[0]);
+    if (what && what.hard > 0.6 && what.kind !== "bush" && what.kind !== "mushroom" && angle(d, this.visit.walker.d) < 0.03) this.follow.jolt = Math.max(this.follow.jolt, 0.35);
+    if (m === "boing") this.dust.burst(p.multiplyScalar(1.02), Math.round(4 + hard * 8), { color: ["#ffe9b8", "#ffd0a0", "#fff6e2"], out: 0.03, wide: 0.09, size: 0.007, pull: 0.05, life: 0.9, alpha: 0.7 });
+    // Paint, not light: on phones light this close to the camera turns the road white.
+    if (m === "whack" || m === "bowl" || m === "bonk") this.dust.burst(p.multiplyScalar(1.008), 12, { color: ["#ffc93c", "#fff2cf", "#ff8a45"], out: 0.1, wide: 0.14, size: 0.0055, pull: 0.2, life: 0.6 });
+    else if (m === "boot" || m === "thud") this.dust.burst(p, 10, { color: ["#e8dcc0", "#cdbba0"], out: 0.02, wide: 0.07, size: 0.014, grow: 1.8, life: 0.7, alpha: 0.45 });
+    else if (m === "bounce" && hard > 0.3) this.dust.burst(p, 4, { color: ["#e8dcc0", "#cdbba0"], out: 0.012, wide: 0.04, size: 0.01, grow: 1.6, life: 0.5, alpha: 0.35 });
+    else if (m === "splash") this.light.burst(p, 16, { color: ["#dff5ff", "#a9dcf0"], out: 0.13, wide: 0.05, size: 0.011, life: 0.6 });
+  };
+
+  /** Tips a robot over about its middle, and sets it down on its back. */
+  private tipped(m: THREE.Matrix4, pitch: number, sink: number) {
+    if (!pitch) return m;
+    return m.multiply(this.tip.makeTranslation(0, 1.3 - sink * LYING, 0)).multiply(this.tip.makeRotationX(pitch)).multiply(this.tip.makeTranslation(0, -1.3, 0));
+  }
+  /** Three stars going round a sore head. */
+  private dazed(d: V3, face: V3, lie: number, t: number) {
+    const head = step(d, lie < 0 ? [-face[0], -face[1], -face[2]] : face, 0.017), side = flat(head, face);
+    for (const k of [0, 2.094, 4.189]) this.sore.add(stand(this.m, step(head, turned(head, side, t * 4 + k), 0.0125), face, 0.0036, floor(d) + 0.03 + Math.sin(t * 6 + k * 2) * 0.0015, t * 5 + k));
+  }
+
   // ---------------------------------------------------------------- every frame
 
   resize(w: number, h: number, ratio: number) {
@@ -209,18 +258,24 @@ export class Outdoors {
     for (const g of this.grass) g.mesh.visible = up < 1.4 && angle(g.d, w.d) < 0.86;
 
     this.garden.update(cam);
+    this.garden.shake(visit.shakes, this.pools);
     this.life.update(t, dt, w.d, up, this.dust);
+    this.leaves.update(dt);
 
     // -- the visitor
     const { ride } = visit;
     this.saucer.update(t, dt, visit, follow, this.light);
     this.walking += ((w.speed > 0.01 && !ride ? 1 : 0) - this.walking) * (1 - Math.exp(-dt * 10));
-    const wave = visit.view.started && !ride ? 0 : 1;
-    if (!this.saucer.passenger(this.bot.group.matrix, visit, t, BOT)) stand(this.bot.group.matrix, w.d, w.face, BOT, floor(w.d) + hop);
-    if (this.hopped && !hop) this.dust.burst(shared.uWalker.value, 9, { color: ["#e8dcc0", "#cdbba0"], out: 0.012, wide: 0.05, size: 0.012, grow: 1.8, life: 0.6, alpha: 0.4 });
-    this.hopped = hop > 0;
+    const wave = visit.view.started && !ride ? 0 : 1, fall = visit.knock ? poseOf(visit.knock) : null;
+    this.sore.begin();
+    if (fall?.dizzy && !still) this.dazed(w.d, w.face, visit.knock!.lie, t);
+    this.balls.update(visit.balls, dt, this.light, still);
+    if (!this.saucer.passenger(this.bot.group.matrix, visit, t, BOT)) stand(this.bot.group.matrix, w.d, w.face, BOT, floor(w.d) + hop + (fall?.high ?? 0));
+    const airborne = visit.hop.count > 0;
+    if (this.hopped && !airborne) this.dust.burst(v(w.d).multiplyScalar(1 + floor(w.d) + hop), 9, { color: ["#e8dcc0", "#cdbba0"], out: 0.012, wide: 0.05, size: 0.012, grow: 1.8, life: 0.6, alpha: 0.4 });
+    this.hopped = airborne;
     this.bot.group.matrixWorldNeedsUpdate = true;
-    this.bot.update(t, dt, { stride: w.stride * 120, walking: this.walking, waving: wave, hop: ride ? undefined : visit.hop });
+    this.bot.update(t, dt, { stride: w.stride * 120, walking: this.walking, waving: wave, hop: ride ? undefined : visit.hop, fall: fall ?? undefined });
     if (!ride && !hop && angle(w.d, this.lastFlower) > 0.013) {
       this.lastFlower = w.d;
       const side = unit(cross(w.d, w.face));
@@ -235,9 +290,13 @@ export class Outdoors {
       const was = this.lifted.get(n.id) ?? 0, taken = ride?.phase === "fly" && angle(n.d, visit.saucer.d) < 0.045 ? 1 : 0;
       const up = was + (taken - was) * (1 - Math.exp(-dt * (taken ? 5 : 2.2)));
       this.lifted.set(n.id, up);
-      this.robots.add(stand(m, n.d, n.face, BOT * 0.92, floor(n.d) + up * 0.13, still ? 0 : up * 7), n.id, t, n.stride * 130, n.wait > 0 || up > 0.05 ? 0 : 1, up > 0.05 ? 1 : n.cheer);
+      const hit = n.knock && !still ? poseOf(n.knock) : null;
+      if (hit?.dizzy && angle(n.d, w.d) < 0.9) this.dazed(n.d, n.face, n.knock!.lie, t + n.id);
+      this.tipped(stand(m, n.d, n.face, BOT * 0.92, floor(n.d) + up * 0.13 + (hit?.high ?? 0), still ? 0 : up * 7), hit?.pitch ?? 0, hit?.sink ?? 0);
+      this.robots.add(m, n.id, t, n.stride * 130, n.wait > 0 || up > 0.05 || n.knock ? 0 : 1, up > 0.05 ? 1 : n.cheer, hit ? 1 : 0);
     }
     this.robots.end();
+    this.sore.end();
 
     this.heavens.update(t, dt, follow, inside);
 

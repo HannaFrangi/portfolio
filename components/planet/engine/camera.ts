@@ -33,8 +33,10 @@ export class Follow {
   tilt = 0;
   /** 0 on the ground, 1 while something is carrying the walker through the air. */
   aloft = 0;
-  /** How high the walker has jumped. The camera only goes some of the way. */
+  /** How high the walker has jumped. The camera only goes some of the way, and more of it off a mushroom. */
   hop = 0;
+  /** A knock, 1 at its hardest. It wears off by itself. */
+  jolt = 0;
   private landing = false;
   private near = 0.17;
   private high = 0;
@@ -47,6 +49,7 @@ export class Follow {
   private b = new THREE.Vector3();
   private c = new THREE.Vector3();
   private turn = new THREE.Quaternion();
+  private rock = new THREE.Euler();
 
   constructor(private reduced: boolean) {}
 
@@ -78,7 +81,7 @@ export class Follow {
     const { aloft } = this, reach = this.reach * (1 + aloft * 1.15);
     while (free < reach && (aloft > 0.5 || !walled(step(w.d, back, free + 0.012)))) free += 0.012;
     this.near += (Math.min(free, reach) - this.near) * (1 - Math.exp(-dt * (free < this.near && !aloft ? 14 : 3)));
-    const ground = floor(w.d) * (1 - aloft) + HIGH * aloft + this.hop * 0.4;
+    const ground = floor(w.d) * (1 - aloft) + HIGH * aloft + this.hop * 0.4 + Math.max(0, this.hop - 0.05) * 0.45;
     this.high += (ground - this.high) * (1 - Math.exp(-dt * 8));
     this.lifted += (this.lift - this.lifted) * (1 - Math.exp(-dt * 1.6));
     let d = step(w.d, back, this.near);
@@ -114,6 +117,8 @@ export class Follow {
     }
     camera.position.copy(a);
     camera.quaternion.copy(this.q);
+    this.jolt = this.jolt < 0.01 ? 0 : this.jolt * Math.exp(-dt * 6);
+    if (this.jolt && !this.reduced) camera.quaternion.multiply(this.turn.setFromEuler(this.rock.set(Math.sin(t * 61) * 0.028 * this.jolt, Math.sin(t * 47) * 0.02 * this.jolt, Math.sin(t * 53) * 0.035 * this.jolt)));
 
     const portrait = this.size.x < this.size.y;
     const fov = 40 + ((portrait ? 72 : 50) - 40) * k;

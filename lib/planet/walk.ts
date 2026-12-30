@@ -1,7 +1,8 @@
-import { SOLID } from "./garden";
+import { SOLID, type Solid } from "./garden";
 import { LAKE, ROAD_LAT, angle, at, clamp, cross, dot, height, latOf, smooth, step, towards, unit, type V3 } from "./ground";
 import { BODY, TREES, doorOf, flat, gateOf, local, random, spot, turned } from "./land";
 import { PLACES, placeOf, type Place, type PlaceId } from "./places";
+import type { Knock } from "./bump";
 
 /**
  * Walking about on the planet, with no graphics in it: where the ground is, what's in the way, and
@@ -20,26 +21,65 @@ export function floor(d: V3) {
 
 // ---------------------------------------------------------------- what's in the way
 
-/** Stops at walls, water and trunks, and slides along them. */
-export function pushOut(d: V3): V3 {
-  let at = d;
-  const shore = LAKE.r * 1.12;
-  if (angle(at, LAKE.d) < shore) at = step(LAKE.d, towards(LAKE.d, at), shore);
-  for (const p of PLACES) {
-    if (dot(at, p.d) < 0.97) continue;
-    const { x, z } = local(p, at), w = p.walls;
-    const side = w.side + BODY, back = w.back + BODY, front = w.front + BODY;
-    if (Math.abs(x) >= side || z <= -back || z >= front) continue;
-    const out = [side - Math.abs(x), z + back, front - z], least = Math.min(...out);
-    at = least === out[2] ? spot(p, x, front) : least === out[1] ? spot(p, x, -back) : spot(p, Math.sign(x || 1) * side, z);
+export type Hit = { kind: "wall" | "tree" | Solid["kind"]; i: number };
+/** How far up the big things reach, for whatever comes flying. */
+const TALL_AS = { wall: 0.19, tree: 0.11 };
+
+/**
+ * Out of the walls, trunks and benches, sliding along them, and what was hit last. Only things taller than
+ * `high` count. Someone on foot gets over a fence that way, or up on what can be stood on, and over nothing else.
+ */
+export function clear(d: V3, high = 0, onFoot = false): { d: V3; hit: Hit | null } {
+  let at = d, hit: Hit | null = null;
+  const feet = high;
+  if (onFoot) high = 0;
+  if (high < TALL_AS.wall)
+    PLACES.forEach((p, i) => {
+      if (dot(at, p.d) < 0.97) return;
+      const { x, z } = local(p, at), w = p.walls;
+      const side = w.side + BODY, back = w.back + BODY, front = w.front + BODY;
+      if (Math.abs(x) >= side || z <= -back || z >= front) return;
+      const out = [side - Math.abs(x), z + back, front - z], least = Math.min(...out);
+      at = least === out[2] ? spot(p, x, front) : least === out[1] ? spot(p, x, -back) : spot(p, Math.sign(x || 1) * side, z);
+      hit = { kind: "wall", i };
+    });
+  if (high < TALL_AS.tree * 1.35)
+    TREES.forEach((t, i) => {
+      const r = 0.007 * t.size + BODY;
+      if (high > TALL_AS.tree * t.size || dot(at, t.d) <= 0.999 || angle(at, t.d) >= r) return;
+      at = step(t.d, towards(t.d, at), r);
+      hit = { kind: "tree", i };
+    });
+  for (const o of SOLID) {
+    if (dot(at, o.d) <= 0.999 || (onFoot && o.kind === "fence" ? feet + 0.004 >= o.high : onFoot && o.top !== null ? feet + 0.003 >= o.edge : high >= o.high)) continue;
+    const middle = nearestOf(o, at), r = o.r + BODY * 0.6;
+    if (angle(at, middle) >= r) continue;
+    at = step(middle, towards(middle, at), r);
+    hit = { kind: o.kind, i: o.i };
   }
-  for (const t of TREES) {
-    const r = 0.007 * t.size + BODY;
-    if (dot(at, t.d) > 0.999 && angle(at, t.d) < r) at = step(t.d, towards(t.d, at), r);
-  }
-  for (const o of SOLID) if (dot(at, o.d) > 0.999 && angle(at, o.d) < o.r + BODY * 0.6) at = step(o.d, towards(o.d, at), o.r + BODY * 0.6);
-  return at;
+  return { d: at, hit };
 }
+
+const nearestOf = (o: Solid, d: V3) => (o.run ? step(o.d, o.run, clamp(dot(d, o.run), -o.half, o.half)) : o.d);
+/** What's underfoot for someone whose feet are `feet` over the ground, and how high it is there. */
+export function topAt(d: V3, feet: number): { high: number; on: Solid | null } {
+  let high = 0, on: Solid | null = null;
+  for (const o of SOLID) {
+    if (o.top === null || dot(d, o.d) <= 0.999) continue;
+    const far = angle(d, nearestOf(o, d)) / (o.r + BODY * 0.5);
+    if (far >= 1) continue;
+    const h = o.edge + (o.top - o.edge) * (1 - far * far);
+    if (h > high && h < feet + 0.005) [high, on] = [h, o];
+  }
+  return { high, on };
+}
+
+/** The same for someone on foot, who stops at the water too. `feet` is how high they've jumped. */
+export function tread(d: V3, feet = 0) {
+  const shore = LAKE.r * 1.12;
+  return clear(angle(d, LAKE.d) < shore ? step(LAKE.d, towards(LAKE.d, d), shore) : d, feet, true);
+}
+export const pushOut = (d: V3) => tread(d).d;
 
 /** Standing at the door, or at the foot of the rocket? */
 export function placeAt(d: V3): Place | null {
@@ -69,6 +109,10 @@ export type Walker = {
   /** Where it's going by itself, if anywhere. */
   route: V3[];
   heading: PlaceId | null;
+  /** What it's up against, and how fast it went into it. */
+  hit: (Hit & { into: number; way: V3 }) | null;
+  /** Stuck between two things on the way somewhere: seconds of sidestepping left, and to which side. */
+  dodge: { t: number; side: 1 | -1 };
 };
 export type Steer = { x: number; y: number; run: boolean };
 
@@ -80,7 +124,7 @@ export function newWalker(): Walker {
   // On the road, a short walk before RoboStars, with the first building just over the horizon.
   const d = at(-27, ROAD_LAT);
   const along = flat(d, cross(d, [0, 0, 1]));
-  return { d, face: along, look: along, speed: 0, stride: 0, route: [], heading: null };
+  return { d, face: along, look: along, speed: 0, stride: 0, route: [], heading: null, hit: null, dodge: { t: 0, side: 1 } };
 }
 
 const lonOf = (d: V3) => (Math.atan2(d[0], d[1]) * 180) / Math.PI;
@@ -130,7 +174,8 @@ function around(from: V3, to: V3, by: number, last: boolean): V3 {
   const round: [V3, number][] = [[LAKE.d, LAKE.r * 1.16]];
   for (const p of PLACES) round.push([p.d, Math.hypot(p.walls.side, Math.max(p.walls.back, p.walls.front)) + 0.012]);
   for (const t of TREES) if (dot(from, t.d) > 0.995) round.push([t.d, 0.022]);
-  for (const o of SOLID) if (dot(from, o.d) > 0.995) round.push([o.d, o.r + 0.012]);
+  // Fences are for jumping over.
+  for (const o of SOLID) if (o.kind !== "fence" && dot(from, o.d) > 0.995) round.push([o.d, o.r + o.half + 0.012]);
   for (const [o, r] of round) {
     if (angle(next, o) >= r || angle(to, o) < r) continue;
     const out = towards(o, from), along = cross(o, out), way = dot(along, heading) >= -0.05 ? by / r : -by / r;
@@ -139,8 +184,19 @@ function around(from: V3, to: V3, by: number, last: boolean): V3 {
   return next;
 }
 
+/** Things to jump over or onto. */
+export const climbs = (kind: Hit["kind"]) => ["fence", "bench", "log", "rock", "mushroom"].includes(kind);
+
+/** Is this the very thing it was sent to? Then it gets up on it instead of going round. */
+export const bound = (w: Walker, hit: Hit) => {
+  const goal = w.route.at(-1);
+  return !!goal && hit.kind !== "fence" && climbs(hit.kind) && SOLID.some((o) => o.kind === hit.kind && o.i === hit.i && angle(nearestOf(o, goal), goal) < o.r);
+};
+
 /** One step. Returns how far it got, in radians. */
-export function walk(w: Walker, s: Steer, dt: number) {
+export function walk(w: Walker, s: Steer, dt: number, feet = 0) {
+  let hit = null as Walker["hit"];
+  w.hit = null;
   const push = Math.min(1, Math.hypot(s.x, s.y));
   if (push > 0.1) halt(w);
   const auto = w.route.length > 0;
@@ -152,20 +208,32 @@ export function walk(w: Walker, s: Steer, dt: number) {
   }
   const by = w.speed * dt, from = w.d;
   let next: V3;
+  const go = (to: V3) => {
+    const off = tread(to, feet), way = towards(from, to);
+    // Wedged between two things, out of one is into the other: no further, then.
+    if (off.hit && angle(tread(off.d, feet).d, off.d) > 1e-6) off.d = from;
+    if (off.hit) w.hit = hit = { ...off.hit, way, into: w.speed * Math.max(0, -dot(way, towards(to, off.d))) };
+    return off.d;
+  };
   if (auto) {
     const goal = w.route[0];
     // Corners are cut a little; the last stop isn't.
     if (angle(from, goal) < (w.route.length > 2 ? 0.05 : 0.012)) w.route.shift();
-    next = around(from, goal, by, w.route.length === 1 && w.heading !== null);
-    next = w.heading && w.route.length <= 1 ? next : pushOut(next);
+    w.dodge.t = Math.max(0, w.dodge.t - dt);
+    if (w.dodge.t) next = step(from, turned(from, towards(from, goal), w.dodge.side * 1.7), by);
+    else next = around(from, goal, by, w.route.length === 1 && w.heading !== null);
+    next = w.heading && w.route.length <= 1 ? next : go(next);
     if (!w.route.length) w.speed *= 0.5;
   } else if (push > 0.1) {
     const heading = turned(from, w.look, Math.atan2(s.x, s.y));
-    next = pushOut(step(from, heading, by));
+    next = go(step(from, heading, by));
     w.face = flat(from, blend(w.face, heading, 1 - Math.exp(-dt * 11)));
-  } else next = pushOut(step(from, w.face, by));
+  } else next = go(step(from, w.face, by));
 
   const moved = angle(from, next);
+  // Clicked on something that can't be stood on: this is as near as it gets.
+  if (auto && !w.heading && hit && !climbs(hit.kind) && moved < by * 0.1 && w.route.length === 1 && angle(next, w.route[0]) < 0.05) w.route = [];
+  if (auto && w.route.length && hit && hit.kind !== "fence" && !bound(w, hit) && moved < by * 0.15) w.dodge = { t: 0.35, side: w.dodge.side === 1 ? -1 : 1 };
   if (auto && moved > 1e-6) w.face = flat(from, blend(w.face, towards(from, next), 1 - Math.exp(-dt * 8)));
   w.d = next;
   w.face = flat(next, w.face);
@@ -199,14 +267,14 @@ export function blend(a: V3, b: V3, k: number): V3 {
 
 // ---------------------------------------------------------------- the neighbours
 
-export type Neighbour = { id: number; d: V3; face: V3; to: V3; wait: number; stride: number; cheer: number; greeted: number };
+export type Neighbour = { id: number; d: V3; face: V3; to: V3; wait: number; stride: number; cheer: number; greeted: number; knock: Knock | null };
 
 export function neighbours(n: number): Neighbour[] {
   const r = random(77);
   return Array.from({ length: n }, (_, id) => {
     // Nobody stands where the visitor starts.
     const d = at(-8 + (id * 340) / n + r() * 14, ROAD_LAT + (r() - 0.5) * 2.4);
-    return { id, d, face: flat(d, cross(d, [0, 0, 1])), to: d, wait: r() * 4, stride: 0, cheer: 0, greeted: -99 };
+    return { id, d, face: flat(d, cross(d, [0, 0, 1])), to: d, wait: r() * 4, stride: 0, cheer: 0, greeted: -99, knock: null };
   });
 }
 
@@ -214,6 +282,7 @@ export function neighbours(n: number): Neighbour[] {
 export function stroll(all: Neighbour[], w: Walker, t: number, dt: number, random = Math.random): Neighbour | null {
   let met: Neighbour | null = null;
   for (const n of all) {
+    if (n.knock) continue; // busy falling over
     n.cheer = Math.max(0, n.cheer - dt);
     const near = angle(n.d, w.d);
     if (near < 0.1 && t - n.greeted > 25) {
@@ -245,7 +314,8 @@ export function stroll(all: Neighbour[], w: Walker, t: number, dt: number, rando
     if (angle(next, w.d) > 0.022) {
       if (angle(n.d, next) > 1e-6) n.face = flat(next, blend(n.face, towards(n.d, next), 1 - Math.exp(-dt * 6)));
       n.stride += angle(n.d, next);
-      n.d = next;
+      // Whoever was knocked off the road finds a way back round what's in between.
+      n.d = Math.abs(latOf(next) - ROAD_LAT) > 2.2 ? pushOut(next) : next;
     } else n.wait = 1.2;
   }
   return met;

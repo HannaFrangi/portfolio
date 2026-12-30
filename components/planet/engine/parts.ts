@@ -2,7 +2,8 @@ import * as THREE from "three";
 import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
-import { LAKE, angle, at, dot, height, type V3 } from "@/lib/planet/ground";
+import { LAMPS } from "@/lib/planet/garden";
+import { LAKE, angle, dot, height, type V3 } from "@/lib/planet/ground";
 import { PLACES } from "@/lib/planet/places";
 import { greenAt, open } from "@/lib/planet/land";
 import { CRATERS, dotMaterial, flowerMaterial, grassMaterial, groundMaterial } from "./shade";
@@ -76,9 +77,6 @@ export function stand(out: THREE.Matrix4, d: V3, face: V3 | null, scale: number,
   return out.setPosition(Y.multiplyScalar(1 + lift));
 }
 
-/** Street lamps, halfway between the buildings and either side of them. */
-export const LAMPS = Array.from({ length: 12 }, (_, i) => at(i * 30 + 15, 12));
-
 // ---------------------------------------------------------------- ground
 
 /** The bare ground: rock, meadow, road and shore, all in one mesh. */
@@ -110,10 +108,10 @@ export function buildGround(low: boolean) {
     craters.push(new THREE.Vector4(...d, size));
   }
   while (craters.length < CRATERS) craters.push(new THREE.Vector4(0, 0, 0, 1e-4));
-  const { material } = groundMaterial(craters, PLACES.map((p) => v(p.d)), LAMPS.map(v), !low);
+  const lamps = LAMPS.map(v), { material } = groundMaterial(craters, PLACES.map((p) => v(p.d)), lamps, !low);
   const mesh = new THREE.Mesh(g, material);
   mesh.receiveShadow = true;
-  return mesh;
+  return { mesh, lamps };
 }
 
 /** Thousands of tufts, in patches: only the patches round the visitor get drawn. */
@@ -273,11 +271,20 @@ export class Crowd {
   begin() {
     this.n = 0;
   }
+  /** Returns its number among the ones drawn, or -1 if there's no room. */
   add(m: THREE.Matrix4, color?: THREE.Color) {
-    if (this.n >= this.max) return;
+    if (this.n >= this.max) return -1;
     this.mesh.setMatrixAt(this.n, m);
     if (color) this.mesh.setColorAt(this.n, color);
-    this.n++;
+    return this.n++;
+  }
+  /** Changes one that is already there, until the next `begin`. */
+  set(i: number, m: THREE.Matrix4, color?: THREE.Color) {
+    this.mesh.setMatrixAt(i, m);
+    this.mesh.instanceMatrix.needsUpdate = true;
+    if (!color) return;
+    this.mesh.setColorAt(i, color);
+    this.mesh.instanceColor!.needsUpdate = true;
   }
   end() {
     this.mesh.count = this.n;
@@ -326,7 +333,7 @@ export class Robots {
     this.parts.forEach((p) => p.crowd.end());
   }
 
-  add(base: THREE.Matrix4, id: number, t: number, phase: number, walking: number, cheer: number) {
+  add(base: THREE.Matrix4, id: number, t: number, phase: number, walking: number, cheer: number, flail = 0) {
     const step = Math.sin(phase) * walking;
     const hop = cheer > 0 ? Math.abs(Math.sin(t * 7 + id)) * 0.5 * Math.min(1, cheer * 2) : 0;
     const bob = Math.abs(Math.cos(phase)) * 0.09 * walking + Math.sin(t * 1.7 + id) * 0.015 * (1 - walking) + hop;
@@ -341,6 +348,8 @@ export class Robots {
       else if (j === "arm_l") this.euler.set(-step * 0.7, 0, -0.16 - wave * 2.2);
       else if (j === "arm_r") this.euler.set(step * 0.7, 0, 0.16 + wave * (2.3 + Math.sin(t * 8 + id) * 0.3));
       else if (j === "head") this.euler.set(-wave * 0.15, lookY, 0);
+      if (flail && j.startsWith("arm")) this.euler.set(-0.7, 0, (j === "arm_l" ? -1 : 1) * (1.5 + Math.sin(t * 16 + id) * 0.5) * flail);
+      if (flail && j.startsWith("leg")) this.euler.x = (j === "leg_l" ? -0.6 : 0.35) * flail;
       this.pos.y += j.startsWith("leg") ? hop : bob;
       this.local.compose(this.pos, this.quat.setFromEuler(this.euler), this.one);
       part.crowd.add(this.body.multiplyMatrices(base, this.local), part.tinted ? TINTS[id % TINTS.length] : undefined);

@@ -1,4 +1,4 @@
-import type { Moment } from "@/lib/planet/stroll";
+import type { Moment, Where } from "@/lib/planet/stroll";
 
 const KEY = "planet-sound";
 const SCALE = [0, 2, 4, 7, 9]; // major pentatonic: any two notes sound fine together
@@ -78,6 +78,11 @@ export class Sound {
     osc.stop(t + long + 0.05);
   }
 
+  /** Something round and full of air. */
+  private thump(f: number, loud: number) {
+    this.ping(f, { long: 0.16, loud, to: f * 0.42 });
+  }
+
   private noise(o: { from: number; to: number; long: number; loud: number; type?: BiquadFilterType; at?: number }) {
     const { ctx } = this;
     if (!ctx || !this.on) return;
@@ -96,7 +101,8 @@ export class Sound {
     src.stop(t + o.long + 0.05);
   }
 
-  hear = (m: Moment) => {
+  hear = (m: Moment, where?: Where) => {
+    const hard = where?.hard ?? 1;
     if (m === "step") this.noise({ from: this.indoors ? 1500 : 700, to: 260, long: 0.07, loud: 0.05 + Math.random() * 0.03 });
     else if (m === "door") {
       this.noise({ from: 300, to: 1500, long: 0.7, loud: 0.12, type: "bandpass" });
@@ -111,6 +117,43 @@ export class Sound {
       [0, 3, 5, 7, 8, 10].forEach((n, i) => this.ping(note(n), { at: 1.6 + i * 0.22, long: 1.6, loud: 0.18, type: "triangle" }));
     } else if (m === "jump") this.ping(300, { type: "triangle", long: 0.22, loud: 0.1, to: 640 });
     else if (m === "land") this.noise({ from: 420, to: 140, long: 0.14, loud: 0.16 });
+    else if (m === "kick") this.thump(150 + hard * 60, 0.1 + hard * 0.12);
+    else if (m === "boot") {
+      this.thump(260, 0.34);
+      this.noise({ from: 500, to: 3200, long: 0.7, loud: 0.09, type: "bandpass" });
+    } else if (m === "bounce") this.thump(190 + hard * 90, 0.05 + hard * 0.12);
+    else if (m === "splash") this.noise({ from: 2600, to: 500, long: 0.5, loud: 0.06 + hard * 0.12 });
+    else if (m === "incoming") this.ping(1900, { long: 1, loud: 0.07, to: 420 });
+    else if (m === "whack") {
+      this.thump(230, 0.42);
+      this.ping(740, { type: "square", long: 0.12, loud: 0.05, to: 300, at: 0.05 });
+      [9, 11, 10, 12].forEach((n, i) => this.ping(note(n), { at: 0.35 + i * 0.13, long: 0.25, loud: 0.05 }));
+    } else if (m === "shove") this.ping(430, { type: "square", long: 0.1, loud: 0.04, to: 620 });
+    else if (m === "bowl") {
+      this.thump(210, 0.32);
+      this.ping(900, { type: "square", long: 0.5, loud: 0.045, to: 260, at: 0.04 });
+    } else if (m === "thud") {
+      this.thump(110, 0.26);
+      [0, 0.07, 0.13].forEach((at) => this.ping(1300 + Math.random() * 900, { type: "triangle", long: 0.09, loud: 0.05, at }));
+    } else if (m === "tree") {
+      this.thump(125, 0.1 + hard * 0.2);
+      this.noise({ from: 3600, to: 1500, long: 0.5 + hard * 0.6, loud: 0.03 + hard * 0.07, type: "bandpass", at: 0.04 });
+    } else if (m === "rustle") this.noise({ from: 4200, to: 1900, long: 0.32, loud: 0.03 + hard * 0.05, type: "bandpass" });
+    else if (m === "rattle") [0, 0.06, 0.13, 0.22].forEach((at, i) => this.ping(420 + (i % 2) * 130 + Math.random() * 40, { type: "triangle", long: 0.07, loud: (0.05 + hard * 0.11) * (1 - i * 0.2), to: 240, at }));
+    else if (m === "clang") {
+      // A hollow post: notes that don't belong together, dying away slowly.
+      [1, 2.76, 5.4].forEach((k, i) => this.ping(392 * k, { long: 1.3 - i * 0.35, loud: (0.05 + hard * 0.1) / (i + 1) }));
+      if (hard > 0.5) this.noise({ from: 5200, to: 3800, long: 0.3, loud: 0.035, type: "bandpass", at: 0.42 });
+    } else if (m === "knock") this.thump(170, 0.06 + hard * 0.16);
+    else if (m === "bonk") {
+      this.ping(330, { type: "triangle", long: 0.24, loud: 0.3, to: 150 });
+      [12, 11, 9].forEach((n, i) => this.ping(note(n), { at: 0.3 + i * 0.13, long: 0.22, loud: 0.045 }));
+    } else if (m === "boing") {
+      // Up, and a wobble on the way: the higher the jump, the higher the note.
+      const f = 120 + hard * 130;
+      this.ping(f, { type: "triangle", long: 0.3, loud: 0.2, to: f * 2.6 });
+      [0.1, 0.19, 0.27].forEach((at, i) => this.ping(f * (2 + i * 0.35), { long: 0.12, loud: 0.09 - i * 0.02, to: f * (1.5 + i * 0.35), at }));
+    } else if (m === "up") [0, 1].forEach((i) => this.ping(560 * 1.4 ** i, { type: "square", long: 0.1, loud: 0.04, at: i * 0.12 }));
     else if (m === "moo") {
       this.ping(138, { type: "sawtooth", long: 0.5, loud: 0.05, to: 172 });
       this.ping(170, { type: "sawtooth", long: 1.1, loud: 0.055, to: 112, at: 0.3 });

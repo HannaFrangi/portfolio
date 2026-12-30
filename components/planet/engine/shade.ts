@@ -227,7 +227,29 @@ export const paintMaterial = (map: THREE.Texture, nightMap: THREE.Texture) =>
 /** Windows and lamps: glass with some sky in it by day, someone home at night. */
 export const paneMaterial = () => planetLit(new THREE.MeshLambertMaterial({ color: "#a9c4bd", emissive: "#ffb95c", emissiveIntensity: 2.7 }), { key: "pane" });
 
+/** A lamp between the camera and the visitor ducks out of the way. */
+const DUCK = `
+  #ifdef USE_INSTANCING
+    vec3 post = instanceMatrix[3].xyz * 1.04, sight = uWalker * 1.03 - cameraPosition;
+    float part = clamp(dot(post - cameraPosition, sight) / dot(sight, sight), 0.0, 0.8);
+    transformed *= smoothstep(0.035, 0.065, distance(cameraPosition, post)) * smoothstep(0.012, 0.024, distance(cameraPosition + sight * part, post));
+  #endif`;
+export const postMaterial = () => planetLit(new THREE.MeshLambertMaterial({ vertexColors: true }), { key: "post", vertex: DUCK });
+/** Its light goes on and off with the colour of each one. */
+export const bulbMaterial = () =>
+  planetLit(new THREE.MeshLambertMaterial({ color: "#a9c4bd", emissive: "#ffb95c", emissiveIntensity: 2.7 }), { key: "bulb", vertex: DUCK, emissive: "totalEmissiveRadiance *= vColor.rgb;" });
+
+/** The monorail thins out right in front of the camera, which flies at just its height. */
+export const railMaterial = () =>
+  planetLit(new THREE.MeshLambertMaterial({ vertexColors: true }), {
+    key: "rail",
+    start: "if (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > smoothstep(0.07, 0.17, distance(vWorld, cameraPosition))) discard;\n",
+  });
+
 // ---------------------------------------------------------------- living things
+
+/** Single leaves and petals on their way down. */
+export const looseMaterial = () => planetLit(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), { key: "loose", normal: "normal = normalize(mat3(viewMatrix) * normalize(vWorld));" });
 
 /**
  * Leaves painted in their vertices. Each blade is lit as part of the whole crown, whichever way it lies,
