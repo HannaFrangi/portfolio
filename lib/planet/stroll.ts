@@ -1,13 +1,13 @@
 import { drop, home, newBalls, rollBalls, type Ball } from "./balls";
 import { bonk, bump, over, tumble, whack, type Knock } from "./bump";
-import { BUSHES } from "./garden";
+import { BUSHES, MUSHROOMS } from "./garden";
 import { angle, at as spotAt, clamp, dot, smooth, step as along, towards, unit, type V3 } from "./ground";
 import { PLACES, placeOf, type PlaceId } from "./places";
 import { headFor, leaving, newVisitor, roomOf, stopAt, walkInside, type RoomId, type RoomPlan, type Visitor } from "./rooms";
 import { TREES, flat, gateOf } from "./land";
-import { fly, halt, neighbours, newWalker, placeAt, pushOut, sendTo, sendToPoint, floor, standOutside, stroll, walk, type Hit, type Neighbour, type Steer, type Walker } from "./walk";
+import { bound, fly, halt, neighbours, newWalker, placeAt, pushOut, sendTo, sendToPoint, floor, standOutside, stroll, topAt, walk, type Hit, type Neighbour, type Steer, type Walker } from "./walk";
 
-export type Moment = "step" | "door" | "meet" | "stop" | "launch" | "moo" | "beam" | "drop" | "jump" | "land" | "kick" | "boot" | "bounce" | "splash" | "incoming" | "whack" | "shove" | "bowl" | "thud" | "up" | "tree" | "rustle" | "rattle" | "clang" | "knock" | "bonk";
+export type Moment = "step" | "door" | "meet" | "stop" | "launch" | "moo" | "beam" | "drop" | "jump" | "land" | "kick" | "boot" | "bounce" | "splash" | "incoming" | "whack" | "shove" | "bowl" | "thud" | "up" | "tree" | "rustle" | "rattle" | "clang" | "knock" | "bonk" | "boing";
 /** Where it happened, and how hard (0..1). Left out when it's the visitor, or everywhere. */
 export type Where = { d: V3; hard: number; what?: Shake };
 /** Something that was hit and is still moving: which one, for how long, how hard (0..1), and which way it was pushed. */
@@ -42,7 +42,8 @@ const TALL = 0.036; // one robot height
 const EARSHOT = 0.7;
 export const SHAKES = 1.9; // seconds until something stands still again
 const SPRINT = 0.15; // straight into something at this speed is a crash
-const SOUND: Record<Shake["kind"], Moment> = { tree: "tree", bush: "rustle", fence: "rattle", lamp: "clang", sign: "rattle", bench: "knock", log: "knock", rock: "knock" };
+const SOUND: Record<Shake["kind"], Moment> = { tree: "tree", bush: "rustle", fence: "rattle", lamp: "clang", sign: "rattle", bench: "knock", log: "knock", rock: "knock", mushroom: "boing" };
+const SPRING = [6.6, 9]; // robot heights a second off a mushroom: the first time, and at most
 
 const FADE = 0.42; // seconds; matches .planet-dark in planet.css
 
@@ -59,6 +60,9 @@ export class Stroll {
   /** What the visitor is leaning on or standing in, so it only counts once, and since when they let go. */
   private against = { id: "", t: 0 };
   private brushed = new Set<string>();
+  /** How hard the last mushroom threw the visitor, while they are still bouncing, and whether they have done anything since. */
+  private spring = 0;
+  private keen = false;
   visitor: Visitor = newVisitor();
   plan: RoomPlan | null = null;
   private steer: Steer = { x: 0, y: 0, run: false };
@@ -67,7 +71,7 @@ export class Stroll {
   /** Nobody mentions it. `here` once it's loaded, `ready` when it will take someone. */
   saucer = { ...HOME, here: false, heard: false };
   ride: Ride | null = null;
-  /** Off the ground: how high, in robot heights, and how far through a flip (the second jump in the air). */
+  /** How high the feet are, in robot heights, and how far through a flip (the second jump in the air). `count` is 0 while standing, on the ground or on something. */
   hop = { high: 0, speed: 0, count: 0, flip: 0 };
   /** Can this room be drawn yet? The walk waits in the dark until it can. */
   ready: (id: RoomId) => boolean = () => true;
@@ -107,19 +111,45 @@ export class Stroll {
     const { hop, view } = this;
     if (!view.started || view.dark || this.ride || this.knock || hop.count > 1) return;
     hop.count++;
+    this.keen = true;
     hop.speed = hop.count === 1 ? JUMP : JUMP * 0.92;
     this.set({ moved: true });
     this.say("jump");
   }
   private fall(dt: number) {
-    const { hop } = this;
-    if (!hop.count) return;
+    const { hop, walker: w } = this;
+    if (!hop.count && !hop.high) return;
+    // From where the feet were, so a long step can't fall past it.
+    const { high, on } = this.plan || this.ride ? { high: 0, on: null } : topAt(w.d, hop.high * TALL), top = high / TALL;
+    if (!hop.count) {
+      if (on) return void (hop.high = top);
+      Object.assign(hop, { count: 1, speed: 0 }); // stepped off
+    }
     hop.high += hop.speed * dt;
     hop.speed -= PULL * dt;
     if (hop.count > 1) hop.flip = Math.min(1, hop.flip + dt * 1.7);
-    if (hop.high > 0 || hop.speed > 0) return;
-    Object.assign(hop, { high: 0, speed: 0, count: 0, flip: 0 });
+    if (hop.high > top || hop.speed > 0) return;
+    hop.high = top;
+    if (on?.kind === "mushroom" && !this.calm && !this.knock && this.boing(on.i, 1)) return;
+    this.spring = 0;
+    Object.assign(hop, { high: top, speed: 0, count: 0, flip: 0 });
     this.say("land");
+  }
+  /** Hit while up on something or in the air: down from there, not from the ground. */
+  private dropped() {
+    const { hop } = this;
+    Object.assign(hop, { speed: 0, count: hop.high ? 1 : 0, flip: 0 });
+  }
+  /** Up off a mushroom: higher each time for whoever keeps at it, and less and less for whoever just stands there. */
+  private boing(i: number, much: number) {
+    const { spring, hop, steer } = this;
+    const next = !spring ? SPRING[0] * much : this.keen || Math.hypot(steer.x, steer.y) > 0.1 ? Math.min(SPRING[1], spring * 1.17) : spring * 0.68;
+    this.keen = false;
+    if (next < 2.6) return false;
+    this.spring = next;
+    Object.assign(hop, { speed: next, count: 1, flip: 0 });
+    this.shake("mushroom", i, next / SPRING[1], this.walker.face, this.walker.d);
+    return true;
   }
 
   start() {
@@ -356,7 +386,7 @@ export class Stroll {
     const { knock: k, walker: w } = this;
     if (!k) return false;
     w.speed = 0;
-    w.d = tumble(w.d, k, dt).d;
+    w.d = tumble(w.d, k, dt, this.hop.high * TALL).d;
     w.hit = null;
     w.face = flat(w.d, w.face);
     w.look = flat(w.d, w.look);
@@ -372,7 +402,9 @@ export class Stroll {
     }
     against.t = 0;
     const auto = w.route.length > 0;
-    if (hit.kind === "fence" && auto && !this.hop.count) this.jump();
+    // Over a fence, and up on something if that's where they're going.
+    if (auto && !this.hop.count && (hit.kind === "fence" || bound(w, hit))) this.jump();
+    if (hit.kind === "mushroom") return void (!auto && !this.calm && this.hop.speed <= 0 && hit.into > 0.02 && this.boing(hit.i, 1));
     if (id === against.id || hit.into < 0.02 || !this.view.started) return;
     against.id = id;
     this.shake(hit.kind, hit.i, hit.into / 0.23, hit.way, w.d);
@@ -381,7 +413,7 @@ export class Stroll {
     if (hit.kind !== "rock" || this.calm) return;
     this.knock = bonk(flat(w.d, [-hit.way[0], -hit.way[1], -hit.way[2]]));
     w.face = flat(w.d, hit.way);
-    Object.assign(this.hop, { high: 0, speed: 0, count: 0, flip: 0 });
+    this.dropped();
     this.say("bonk", { d: w.d, hard: 1 });
   }
   /** Sets something moving, unless it's a building or already moving harder than that. */
@@ -404,6 +436,10 @@ export class Stroll {
       if (high < 0.018) BUSHES.forEach((b, i) => dot(d, b.d) > 0.999 && angle(d, b.d) < b.size * 0.24 + 0.005 && touch("bush", i));
       else TREES.forEach((t, i) => dot(d, t.d) > 0.998 && high > 0.032 && high < 0.1 * t.size && angle(d, t.d) < 0.034 * t.size && touch("tree", i));
     };
+    if (this.view.started && !this.ride && !this.knock && !this.calm && !w.route.length && w.speed > 0.03 && this.hop.speed <= 0) {
+      const i = MUSHROOMS.findIndex((m) => dot(w.d, m.d) > 0.999 && angle(w.d, m.d) < m.size * 0.1 + 0.005 && this.hop.high * TALL < m.size * 0.2);
+      if (i >= 0) this.boing(i, 0.8);
+    }
     if (this.view.started && !this.ride && !this.knock && w.speed > 0.03) by("me", w.d, w.face, w.speed, this.hop.high * TALL);
     for (const b of this.balls) {
       const speed = b.lap ? 0.4 : Math.hypot(...b.vel);
@@ -424,7 +460,7 @@ export class Stroll {
       this.knock = whack(way, behind);
       w.face = behind ? way : flat(w.d, [-way[0], -way[1], -way[2]]);
       w.speed = 0;
-      Object.assign(this.hop, { high: 0, speed: 0, count: 0, flip: 0 });
+      this.dropped();
     }
     for (const b of bump(all, w, here && this.hop.high * TALL < 0.02, dt)) {
       if (b.kind !== "crash") this.say(b.kind, { d: b.d, hard: 1 });

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { LAKE, RAIL_LAT, angle, at, height, step, type V3 } from "@/lib/planet/ground";
-import { BENCHES, BUSHES, FENCES, KERB, KINDS, LAMPS, LILIES, LOGS, MUSHROOMS, REEDS, ROCKS, SIGNS, kindOf, wild, type Plant } from "@/lib/planet/garden";
+import { BENCHES, BOUNCERS, BUSHES, FENCES, KERB, KINDS, LAMPS, LILIES, LOGS, MUSHROOMS, REEDS, ROCKS, SIGNS, kindOf, wild, type Plant } from "@/lib/planet/garden";
 import { TREES, flat } from "@/lib/planet/land";
 import { Crowd, meshNamed, plain, stand, type Assets } from "./parts";
 import type { Shake } from "@/lib/planet/stroll";
@@ -16,7 +16,7 @@ type Placed = { d: V3; m: THREE.Matrix4; tint: THREE.Color; slot: number };
 type Bed = { crowd: Crowd; plants: Placed[]; sight: number; small: boolean };
 
 /** How far each kind tips over when it's hit (radians), and how fast it swings. */
-const SWING: Record<Shake["kind"], [number, number]> = { tree: [0.13, 15], bush: [0.4, 21], fence: [0.2, 26], lamp: [0.12, 15], sign: [0.34, 24], bench: [0.05, 30], log: [0.04, 30], rock: [0.03, 34] };
+const SWING: Record<Shake["kind"], [number, number]> = { tree: [0.13, 15], bush: [0.4, 21], fence: [0.2, 26], lamp: [0.12, 15], sign: [0.34, 24], bench: [0.05, 30], log: [0.04, 30], rock: [0.03, 34], mushroom: [0.42, 19] };
 /** When a lamp that was hit is out, in seconds. Three blinks at most: more than that a second is bad for some eyes. */
 const OUT = [[0.03, 0.16], [0.42, 0.52], [0.8, 1.15]];
 const DARK = new THREE.Color(0.06, 0.06, 0.06);
@@ -65,7 +65,8 @@ export class Garden {
     const grey = (k: number, c: THREE.Color) => c.setScalar(0.72 + k * 0.3);
     bed(shape("stone_a"), solid, ROCKS, { sink: 0.002, tint: grey, name: (i) => `rock${i}` });
     bed(shape("stone_b"), solid, KERB, { sink: 0.002, tint: grey, small: true });
-    bed(shape("mushrooms"), solid, MUSHROOMS, { shadow: false, sight: 0.6, small: true });
+    bed(shape("mushrooms"), solid, MUSHROOMS, { shadow: false, sight: 0.6, small: true, name: (i) => `mushroom${i}` });
+    bed(shape("mushrooms"), solid, BOUNCERS, { small: true, name: (i) => `mushroom${MUSHROOMS.length + i}` });
     bed(shape("log"), solid, LOGS, { small: true, name: (i) => `log${i}` });
     bed(shape("bench"), solid, BENCHES, { small: true, name: (i) => `bench${i}` });
     bed(shape("signpost"), solid, SIGNS, { small: true, name: (i) => `sign${i}` });
@@ -94,7 +95,7 @@ export class Garden {
     }
   }
 
-  /** Swings whatever was hit about its foot. `lamps` are the pools of light on the ground, one for each. */
+  /** Swings whatever was hit about its foot, and squashes mushrooms. `lamps` are the pools of light on the ground, one for each. */
   shake(shakes: Shake[], lamps: THREE.Vector3[]) {
     const { m, turn, axis } = this, still = new Set(this.moving);
     this.moving.clear();
@@ -106,6 +107,12 @@ export class Garden {
       const out = s.kind === "lamp" && s.hard > 0.5 && OUT.some(([from, to]) => s.t > from && s.t < to);
       for (const { bed, p, bulb } of this.named.get(id) ?? []) {
         if (p.slot < 0) continue;
+        if (s.kind === "mushroom") {
+          // Squashed flat first, then tall, then flat again.
+          const flat = far * s.hard * Math.exp(-s.t * 4) * Math.cos(s.t * fast);
+          bed.crowd.set(p.slot, m.copy(p.m).scale(axis.set(1 + flat * 0.45, 1 - flat, 1 + flat * 0.45)));
+          continue;
+        }
         axis.set(...p.d).cross(new THREE.Vector3(...s.way)).normalize();
         const foot = new THREE.Vector3().setFromMatrixPosition(p.m);
         bed.crowd.set(p.slot, m.copy(p.m).setPosition(0, 0, 0).premultiply(turn.makeRotationAxis(axis, a)).setPosition(foot), bulb ? (out ? DARK : p.tint) : undefined);

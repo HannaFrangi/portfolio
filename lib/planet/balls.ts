@@ -126,6 +126,11 @@ function roll(b: Ball, dt: number, said: Bounce[]) {
       if (into < 0) {
         b.vel = plus(b.vel, out, -1.6 * into);
         if (-into > 0.05) said.push({ kind: "bounce", d: next, hard: Math.min(1, -into * 2), hit: off.hit, way: times(out, -1) });
+        // A mushroom gives back more than it gets.
+        if (off.hit.kind === "mushroom") {
+          b.vel = plus(b.vel, out, 0.3);
+          b.up = 0.16;
+        }
       }
       next = off.d;
       const still = size(b.vel);

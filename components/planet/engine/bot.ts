@@ -1,7 +1,7 @@
 import * as THREE from "three";
 
 export type BotLook = { shell: THREE.Material; glass: THREE.Material; bulb: THREE.Material; eyes: THREE.Material };
-export type Pose = { stride: number; walking: number; waving: number; lookX?: number; hop?: { high: number; speed: number; flip: number }; fall?: { pitch: number; sink: number } };
+export type Pose = { stride: number; walking: number; waving: number; lookX?: number; hop?: { high: number; speed: number; count: number; flip: number }; fall?: { pitch: number; sink: number } };
 
 /** How much lower the middle of a robot is lying down than standing up, in its own size. */
 export const LYING = 0.72;
@@ -63,7 +63,7 @@ export class Bot {
     j.arm_l.rotation.set(-step * 0.8, 0, -0.16 - Math.sin(t * 1.7) * 0.03);
     j.arm_r.rotation.set(step * 0.8 * (1 - waving), 0, 0.16 + waving * (2.35 + Math.sin(t * 7) * 0.32));
     // -- in the air: arms up, knees in, and right round on the second jump; a squash on landing
-    const up = hop && hop.high > 0 ? Math.min(1, hop.high * 3) : 0;
+    const up = hop?.count ? Math.min(1, hop.high * 3) : 0;
     if (up) {
       j.leg_l.rotation.x = -0.5 * up;
       j.leg_r.rotation.x = 0.35 * up;

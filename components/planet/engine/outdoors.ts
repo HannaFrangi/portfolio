@@ -199,7 +199,8 @@ export class Outdoors {
       const t = TREES[what.i];
       this.leaves.drop(Math.round((this.opts.low ? 16 : 40) * hard * hard) + 2, t.d, 0.04 * t.size, [0.035 * t.size, 0.1 * t.size], LEAVES[kindOf(t)]);
     } else if (what?.kind === "bush") this.leaves.drop(2 + Math.round(hard * 5), BUSHES[what.i].d, 0.016, [0.006, 0.022], LEAVES[0]);
-    if (what && what.hard > 0.6 && what.kind !== "bush" && angle(d, this.visit.walker.d) < 0.03) this.follow.jolt = Math.max(this.follow.jolt, 0.35);
+    if (what && what.hard > 0.6 && what.kind !== "bush" && what.kind !== "mushroom" && angle(d, this.visit.walker.d) < 0.03) this.follow.jolt = Math.max(this.follow.jolt, 0.35);
+    if (m === "boing") this.dust.burst(p.multiplyScalar(1.02), Math.round(4 + hard * 8), { color: ["#ffe9b8", "#ffd0a0", "#fff6e2"], out: 0.03, wide: 0.09, size: 0.007, pull: 0.05, life: 0.9, alpha: 0.7 });
     // Paint, not light: on phones light this close to the camera turns the road white.
     if (m === "whack" || m === "bowl" || m === "bonk") this.dust.burst(p.multiplyScalar(1.008), 12, { color: ["#ffc93c", "#fff2cf", "#ff8a45"], out: 0.1, wide: 0.14, size: 0.0055, pull: 0.2, life: 0.6 });
     else if (m === "boot" || m === "thud") this.dust.burst(p, 10, { color: ["#e8dcc0", "#cdbba0"], out: 0.02, wide: 0.07, size: 0.014, grow: 1.8, life: 0.7, alpha: 0.45 });
@@ -270,8 +271,9 @@ export class Outdoors {
     if (fall?.dizzy && !still) this.dazed(w.d, w.face, visit.knock!.lie, t);
     this.balls.update(visit.balls, dt, this.light, still);
     if (!this.saucer.passenger(this.bot.group.matrix, visit, t, BOT)) stand(this.bot.group.matrix, w.d, w.face, BOT, floor(w.d) + hop + (fall?.high ?? 0));
-    if (this.hopped && !hop) this.dust.burst(shared.uWalker.value, 9, { color: ["#e8dcc0", "#cdbba0"], out: 0.012, wide: 0.05, size: 0.012, grow: 1.8, life: 0.6, alpha: 0.4 });
-    this.hopped = hop > 0;
+    const airborne = visit.hop.count > 0;
+    if (this.hopped && !airborne) this.dust.burst(v(w.d).multiplyScalar(1 + floor(w.d) + hop), 9, { color: ["#e8dcc0", "#cdbba0"], out: 0.012, wide: 0.05, size: 0.012, grow: 1.8, life: 0.6, alpha: 0.4 });
+    this.hopped = airborne;
     this.bot.group.matrixWorldNeedsUpdate = true;
     this.bot.update(t, dt, { stride: w.stride * 120, walking: this.walking, waving: wave, hop: ride ? undefined : visit.hop, fall: fall ?? undefined });
     if (!ride && !hop && angle(w.d, this.lastFlower) > 0.013) {

@@ -148,6 +148,11 @@ export class Sound {
     else if (m === "bonk") {
       this.ping(330, { type: "triangle", long: 0.24, loud: 0.3, to: 150 });
       [12, 11, 9].forEach((n, i) => this.ping(note(n), { at: 0.3 + i * 0.13, long: 0.22, loud: 0.045 }));
+    } else if (m === "boing") {
+      // Up, and a wobble on the way: the higher the jump, the higher the note.
+      const f = 120 + hard * 130;
+      this.ping(f, { type: "triangle", long: 0.3, loud: 0.2, to: f * 2.6 });
+      [0.1, 0.19, 0.27].forEach((at, i) => this.ping(f * (2 + i * 0.35), { long: 0.12, loud: 0.09 - i * 0.02, to: f * (1.5 + i * 0.35), at }));
     } else if (m === "up") [0, 1].forEach((i) => this.ping(560 * 1.4 ** i, { type: "square", long: 0.1, loud: 0.04, at: i * 0.12 }));
     else if (m === "moo") {
       this.ping(138, { type: "sawtooth", long: 0.5, loud: 0.05, to: 172 });

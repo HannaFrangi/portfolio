@@ -27,7 +27,7 @@ const TALL_AS = { wall: 0.19, tree: 0.11 };
 
 /**
  * Out of the walls, trunks and benches, sliding along them, and what was hit last. Only things taller than
- * `high` count; someone on foot gets over a fence that way, and over nothing else.
+ * `high` count. Someone on foot gets over a fence that way, or up on what can be stood on, and over nothing else.
  */
 export function clear(d: V3, high = 0, onFoot = false): { d: V3; hit: Hit | null } {
   let at = d, hit: Hit | null = null;
@@ -51,14 +51,27 @@ export function clear(d: V3, high = 0, onFoot = false): { d: V3; hit: Hit | null
       hit = { kind: "tree", i };
     });
   for (const o of SOLID) {
-    if (dot(at, o.d) <= 0.999 || (o.kind === "fence" ? feet + 0.004 : high) >= o.high) continue;
-    // The nearest part of it.
-    const middle = o.run ? step(o.d, o.run, clamp(dot(at, o.run), -o.half, o.half)) : o.d, r = o.r + BODY * 0.6;
+    if (dot(at, o.d) <= 0.999 || (onFoot && o.kind === "fence" ? feet + 0.004 >= o.high : onFoot && o.top !== null ? feet + 0.003 >= o.edge : high >= o.high)) continue;
+    const middle = nearestOf(o, at), r = o.r + BODY * 0.6;
     if (angle(at, middle) >= r) continue;
     at = step(middle, towards(middle, at), r);
     hit = { kind: o.kind, i: o.i };
   }
   return { d: at, hit };
+}
+
+const nearestOf = (o: Solid, d: V3) => (o.run ? step(o.d, o.run, clamp(dot(d, o.run), -o.half, o.half)) : o.d);
+/** What's underfoot for someone whose feet are `feet` over the ground, and how high it is there. */
+export function topAt(d: V3, feet: number): { high: number; on: Solid | null } {
+  let high = 0, on: Solid | null = null;
+  for (const o of SOLID) {
+    if (o.top === null || dot(d, o.d) <= 0.999) continue;
+    const far = angle(d, nearestOf(o, d)) / (o.r + BODY * 0.5);
+    if (far >= 1) continue;
+    const h = o.edge + (o.top - o.edge) * (1 - far * far);
+    if (h > high && h < feet + 0.005) [high, on] = [h, o];
+  }
+  return { high, on };
 }
 
 /** The same for someone on foot, who stops at the water too. `feet` is how high they've jumped. */
@@ -162,7 +175,7 @@ function around(from: V3, to: V3, by: number, last: boolean): V3 {
   for (const p of PLACES) round.push([p.d, Math.hypot(p.walls.side, Math.max(p.walls.back, p.walls.front)) + 0.012]);
   for (const t of TREES) if (dot(from, t.d) > 0.995) round.push([t.d, 0.022]);
   // Fences are for jumping over.
-  for (const o of SOLID) if (o.kind !== "fence" && dot(from, o.d) > 0.995) round.push([o.d, o.r + 0.012]);
+  for (const o of SOLID) if (o.kind !== "fence" && dot(from, o.d) > 0.995) round.push([o.d, o.r + o.half + 0.012]);
   for (const [o, r] of round) {
     if (angle(next, o) >= r || angle(to, o) < r) continue;
     const out = towards(o, from), along = cross(o, out), way = dot(along, heading) >= -0.05 ? by / r : -by / r;
@@ -170,6 +183,15 @@ function around(from: V3, to: V3, by: number, last: boolean): V3 {
   }
   return next;
 }
+
+/** Things to jump over or onto. */
+export const climbs = (kind: Hit["kind"]) => ["fence", "bench", "log", "rock", "mushroom"].includes(kind);
+
+/** Is this the very thing it was sent to? Then it gets up on it instead of going round. */
+export const bound = (w: Walker, hit: Hit) => {
+  const goal = w.route.at(-1);
+  return !!goal && hit.kind !== "fence" && climbs(hit.kind) && SOLID.some((o) => o.kind === hit.kind && o.i === hit.i && angle(nearestOf(o, goal), goal) < o.r);
+};
 
 /** One step. Returns how far it got, in radians. */
 export function walk(w: Walker, s: Steer, dt: number, feet = 0) {
@@ -188,6 +210,8 @@ export function walk(w: Walker, s: Steer, dt: number, feet = 0) {
   let next: V3;
   const go = (to: V3) => {
     const off = tread(to, feet), way = towards(from, to);
+    // Wedged between two things, out of one is into the other: no further, then.
+    if (off.hit && angle(tread(off.d, feet).d, off.d) > 1e-6) off.d = from;
     if (off.hit) w.hit = hit = { ...off.hit, way, into: w.speed * Math.max(0, -dot(way, towards(to, off.d))) };
     return off.d;
   };
@@ -208,8 +232,8 @@ export function walk(w: Walker, s: Steer, dt: number, feet = 0) {
 
   const moved = angle(from, next);
   // Clicked on something that can't be stood on: this is as near as it gets.
-  if (auto && !w.heading && hit && hit.kind !== "fence" && moved < by * 0.1 && w.route.length === 1 && angle(next, w.route[0]) < 0.05) w.route = [];
-  if (auto && w.route.length && hit && hit.kind !== "fence" && moved < by * 0.15) w.dodge = { t: 0.35, side: w.dodge.side === 1 ? -1 : 1 };
+  if (auto && !w.heading && hit && !climbs(hit.kind) && moved < by * 0.1 && w.route.length === 1 && angle(next, w.route[0]) < 0.05) w.route = [];
+  if (auto && w.route.length && hit && hit.kind !== "fence" && !bound(w, hit) && moved < by * 0.15) w.dodge = { t: 0.35, side: w.dodge.side === 1 ? -1 : 1 };
   if (auto && moved > 1e-6) w.face = flat(from, blend(w.face, towards(from, next), 1 - Math.exp(-dt * 8)));
   w.d = next;
   w.face = flat(next, w.face);

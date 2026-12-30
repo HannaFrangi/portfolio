@@ -33,7 +33,7 @@ export class Follow {
   tilt = 0;
   /** 0 on the ground, 1 while something is carrying the walker through the air. */
   aloft = 0;
-  /** How high the walker has jumped. The camera only goes some of the way. */
+  /** How high the walker has jumped. The camera only goes some of the way, and more of it off a mushroom. */
   hop = 0;
   /** A knock, 1 at its hardest. It wears off by itself. */
   jolt = 0;
@@ -81,7 +81,7 @@ export class Follow {
     const { aloft } = this, reach = this.reach * (1 + aloft * 1.15);
     while (free < reach && (aloft > 0.5 || !walled(step(w.d, back, free + 0.012)))) free += 0.012;
     this.near += (Math.min(free, reach) - this.near) * (1 - Math.exp(-dt * (free < this.near && !aloft ? 14 : 3)));
-    const ground = floor(w.d) * (1 - aloft) + HIGH * aloft + this.hop * 0.4;
+    const ground = floor(w.d) * (1 - aloft) + HIGH * aloft + this.hop * 0.4 + Math.max(0, this.hop - 0.05) * 0.45;
     this.high += (ground - this.high) * (1 - Math.exp(-dt * 8));
     this.lifted += (this.lift - this.lifted) * (1 - Math.exp(-dt * 1.6));
     let d = step(w.d, back, this.near);

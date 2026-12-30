@@ -41,9 +41,9 @@ export function poseOf(k: Knock) {
 }
 
 /** Moves whoever was hit, and says what they ran into. They stay out of walls and water; it's over when `over(k)`. */
-export function tumble(d: V3, k: Knock, dt: number) {
+export function tumble(d: V3, k: Knock, dt: number, feet = 0) {
   const slide = flying(k) ? 1 : Math.exp(-(k.t - air(k)) * 7);
-  const next = tread(step(d, k.way, k.speed * slide * dt), poseOf(k).high);
+  const next = tread(step(d, k.way, k.speed * slide * dt), poseOf(k).high + feet);
   k.t += dt;
   k.way = flat(next.d, k.way);
   return next;

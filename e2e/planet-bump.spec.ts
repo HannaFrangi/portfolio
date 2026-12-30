@@ -1,11 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { BALL, type Ball } from "../lib/planet/balls";
 import { LAKE, ROAD_LAT, angle, at, cross, dot, height, latOf, step, towards, type V3 } from "../lib/planet/ground";
-import { BUSHES, FENCES, SOLID } from "../lib/planet/garden";
+import { BOUNCERS, BUSHES, FENCES, MUSHROOMS, SOLID } from "../lib/planet/garden";
 import { TREES, flat, local, turned } from "../lib/planet/land";
 import { PLACES } from "../lib/planet/places";
 import { Stroll } from "../lib/planet/stroll";
-import { clear, floor, placeAt } from "../lib/planet/walk";
+import { clear, floor, placeAt, topAt, tread } from "../lib/planet/walk";
 
 const DT = 1 / 60;
 const FORWARD = { x: 0, y: 1, run: false }, SPRINT = { x: 0, y: 1, run: true }, STILL = { x: 0, y: 0, run: false };
@@ -360,6 +360,175 @@ test.describe("things that react on the planet", () => {
       run(6);
       expect(visit.walker.route, kind).toEqual([]);
       expect(visit.walker.speed, kind).toBe(0);
+    }
+  });
+
+  // ---------------------------------------------------------------- up on things
+
+  const TALL = 0.036;
+  for (const kind of ["bench", "log", "rock"] as const)
+    test(`a ${kind} can be stood on, and stepped off again`, () => {
+      let tried = 0;
+      for (const o of SOLID.filter((s) => s.kind === kind)) {
+        const it = facing(o.d, 0.09);
+        // Not when something else is in the way of getting there.
+        if (!it || SOLID.some((s) => s !== o && angle(s.d, o.d) < 0.09 && angle(s.d, it.visit.walker.d) < 0.09)) continue;
+        tried++;
+        const { visit, run } = it, w = visit.walker;
+        visit.push(FORWARD);
+        run(3, () => angle(w.d, o.d) < 0.05);
+        visit.jump();
+        run(1, () => angle(w.d, o.d) < 0.013); // it takes a moment to stop
+        visit.push(STILL);
+        run(1.5);
+        expect(visit.hop.count, `${kind} ${o.i}`).toBe(0);
+        expect(visit.hop.high * TALL, `${kind} ${o.i}`).toBeGreaterThan(o.top! * 0.6);
+        expect(visit.hop.high * TALL).toBeLessThan(o.top! + 1e-6);
+        const { high } = visit.hop;
+        run(1);
+        expect(visit.hop.high, "it stays up there").toBeCloseTo(high, 6);
+        // Another jump works from up here, and so does walking off.
+        visit.jump();
+        run(0.2);
+        expect(visit.hop.high).toBeGreaterThan(high + 0.4);
+        visit.push(FORWARD);
+        run(3, () => angle(w.d, o.d) > 0.07);
+        visit.push(STILL);
+        run(1.5);
+        if (!SOLID.some((s) => s !== o && angle(s.d, w.d) < 0.03)) expect(visit.hop).toEqual({ high: 0, speed: 0, count: 0, flip: 0 });
+      }
+      expect(tried).toBeGreaterThan(3);
+    });
+
+  test("a click on a bench walks there and gets up on it", () => {
+    for (const kind of ["bench", "log", "rock", "mushroom"] as const) {
+      const o = SOLID.filter((s) => s.kind === kind).find((s) => facing(s.d, 0.12))!, { visit, heard, run } = facing(o.d, 0.12)!;
+      visit.walkTo(o.d);
+      run(12);
+      expect(visit.walker.route, kind).toEqual([]);
+      expect(visit.hop.count, kind).toBe(0);
+      expect(visit.hop.high * TALL, kind).toBeGreaterThan(o.top! * 0.6);
+      expect(heard.includes("boing"), kind).toBe(kind === "mushroom");
+      expect(visit.knock).toBeNull();
+    }
+  });
+
+  test("a big mushroom launches whoever runs into it or lands on it, higher every time, and calms down by itself", () => {
+    expect(BOUNCERS.length).toBeGreaterThan(5);
+    for (const o of SOLID.filter((s) => s.kind === "mushroom")) {
+      expect(TREES.every((t) => angle(t.d, o.d) > 0.03)).toBe(true);
+      expect(SOLID.every((s) => s === o || angle(s.d, o.d) > s.r + s.half + o.r + 0.012), `${o.i} has room`).toBe(true);
+      const it = facing(o.d, 0.09);
+      if (!it) continue;
+      const { visit, heard, run } = it, w = visit.walker, tops: number[] = [];
+      visit.push(SPRINT);
+      run(2, () => heard.includes("boing"));
+      expect(heard).toContain("boing");
+      expect(heard).not.toContain("bonk");
+      // Steers to stay over it, so it keeps going up.
+      let top = 0, was = 1;
+      run(12, () => {
+        visit.push(angle(w.d, o.d) > 0.003 ? { x: 0, y: 0.5, run: false } : { x: 0, y: 0.11, run: false });
+        w.look = angle(w.d, o.d) > 1e-4 ? towards(w.d, o.d) : w.look;
+        top = Math.max(top, visit.hop.high);
+        if (visit.hop.speed > 0 && was <= 0) {
+          tops.push(top);
+          top = 0;
+        }
+        was = visit.hop.speed;
+        return tops.length === 4;
+      });
+      expect(tops[0]).toBeGreaterThan(2.1);
+      expect(tops[2]).toBeGreaterThan(tops[0] + 1);
+      expect(Math.max(...tops)).toBeLessThan(5.5);
+      visit.push(STILL);
+      run(20);
+      expect(visit.hop.count).toBe(0);
+      const boings = heard.filter((m) => m === "boing").length;
+      run(5);
+      expect(heard.filter((m) => m === "boing")).toHaveLength(boings);
+    }
+  });
+
+  test("the walk up to a bench goes straight at it, not sideways round it", () => {
+    const o = SOLID.find((s) => s.kind === "bench" && facing(s.d, 0.12))!, { visit, run } = facing(o.d, 0.12)!, w = visit.walker;
+    visit.walkTo(o.d);
+    let far = 1;
+    run(6, () => {
+      const now = angle(w.d, o.d);
+      expect(now).toBeLessThan(far + 1e-4);
+      far = Math.min(far, now);
+      return false;
+    });
+    expect(far).toBeLessThan(0.013);
+  });
+
+  test("asked for less motion, a mushroom is just something to stand on", () => {
+    const o = SOLID.find((s) => s.kind === "mushroom" && facing(s.d, 0.12))!, { visit, heard, run } = facing(o.d, 0.12)!;
+    visit.calm = true;
+    visit.walkTo(o.d);
+    run(8);
+    expect(heard).not.toContain("boing");
+    expect(visit.hop.count).toBe(0);
+    expect(visit.hop.high * TALL).toBeGreaterThan(o.top! * 0.6);
+  });
+
+  test("a ball in the back up on a bench knocks the visitor off it, not through it", () => {
+    const o = SOLID.find((s) => s.kind === "bench" && facing(s.d, 0.12))!, { visit, run } = facing(o.d, 0.12)!, w = visit.walker;
+    visit.walkTo(o.d);
+    run(8);
+    expect(visit.hop.high).toBeGreaterThan(0.2);
+    const ball = new Stroll(0).balls[0];
+    ball.d = step(w.d, turned(w.d, w.face, Math.PI), 0.3);
+    ball.high = floor(ball.d) + 0.02;
+    ball.lap = { gone: Math.PI * 2 - 0.3, way: towards(ball.d, w.d), told: true };
+    visit.balls.push(ball);
+    let was = visit.hop.high, hit = false;
+    run(8, () => {
+      hit ||= !!visit.knock;
+      expect(was - visit.hop.high, "no sudden drop").toBeLessThan(0.2);
+      was = visit.hop.high;
+      return false;
+    });
+    expect(hit).toBe(true);
+    expect(visit.knock).toBeNull();
+    expect(sunk(w.d) < 1e-6 || visit.hop.high > 0).toBe(true);
+  });
+
+  test("a small mushroom under a tree does it too, but not to someone on their way to a place", () => {
+    const i = MUSHROOMS.findIndex((m) => facing(m.d, 0.05)), m = MUSHROOMS[i];
+    for (const byHand of [true, false]) {
+      const { visit, heard, run } = facing(m.d, 0.05)!;
+      if (byHand) visit.push(FORWARD);
+      else visit.walkTo(step(m.d, towards(m.d, visit.walker.d).map((v) => -v) as unknown as V3, 0.03));
+      run(1);
+      expect(heard.includes("boing")).toBe(byHand);
+    }
+  });
+
+  test("jumping about anywhere never ends inside something or hanging in the air", () => {
+    let a = 31;
+    const random = () => (a = (a * 16807) % 2147483647) / 2147483647;
+    for (let n = 0; n < 40; n++) {
+      const visit = new Stroll(4), from = [...SOLID.filter((s) => s.kind !== "lamp")][Math.floor(random() * SOLID.length * 0.9)] ?? SOLID[0];
+      visit.start();
+      visit.walker.d = tread(step(from.d, flat(from.d, [0, 0, 1]), 0.05)).d;
+      for (let i = 0; i < 60 * 25; i++) {
+        if (i % 40 === 0) visit.push({ x: random() * 2 - 1, y: random() * 2 - 1, run: random() < 0.6 });
+        if (random() < 0.04) visit.jump();
+        visit.tick(i % 5 ? DT : 0.1);
+        const { hop, walker: w } = visit;
+        if (visit.view.room) break;
+        if (!(hop.high >= 0 && hop.high < 6)) throw new Error(`${hop.high} heights up`);
+        if (inWall(w.d)) throw new Error("in a wall");
+      }
+      if (visit.view.room) continue;
+      visit.push(STILL);
+      for (let i = 0; i < 60 * 20; i++) visit.tick(DT);
+      const { hop, walker: w } = visit;
+      expect(hop.count).toBe(0);
+      expect(hop.high * TALL).toBeCloseTo(topAt(w.d, hop.high * TALL).high, 6);
+      expect(angle(tread(w.d, hop.high * TALL).d, w.d)).toBeLessThan(0.0045);
     }
   });
 });
