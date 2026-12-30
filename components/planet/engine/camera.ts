@@ -35,6 +35,8 @@ export class Follow {
   aloft = 0;
   /** How high the walker has jumped. The camera only goes some of the way. */
   hop = 0;
+  /** A knock, 1 at its hardest. It wears off by itself. */
+  jolt = 0;
   private landing = false;
   private near = 0.17;
   private high = 0;
@@ -47,6 +49,7 @@ export class Follow {
   private b = new THREE.Vector3();
   private c = new THREE.Vector3();
   private turn = new THREE.Quaternion();
+  private rock = new THREE.Euler();
 
   constructor(private reduced: boolean) {}
 
@@ -114,6 +117,8 @@ export class Follow {
     }
     camera.position.copy(a);
     camera.quaternion.copy(this.q);
+    this.jolt = this.jolt < 0.01 ? 0 : this.jolt * Math.exp(-dt * 6);
+    if (this.jolt && !this.reduced) camera.quaternion.multiply(this.turn.setFromEuler(this.rock.set(Math.sin(t * 61) * 0.028 * this.jolt, Math.sin(t * 47) * 0.02 * this.jolt, Math.sin(t * 53) * 0.035 * this.jolt)));
 
     const portrait = this.size.x < this.size.y;
     const fov = 40 + ((portrait ? 72 : 50) - 40) * k;

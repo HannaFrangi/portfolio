@@ -41,6 +41,7 @@ export default function PlanetWalk() {
       if (gone || !canvas.current) return;
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       const visit = new Stroll();
+      visit.calm = reduced;
       sound = new Sound();
       stage = new Stage(canvas.current, visit, assets, { low, reduced, font, failed });
       visit.on(sound.hear);

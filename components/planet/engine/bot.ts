@@ -1,7 +1,10 @@
 import * as THREE from "three";
 
 export type BotLook = { shell: THREE.Material; glass: THREE.Material; bulb: THREE.Material; eyes: THREE.Material };
-export type Pose = { stride: number; walking: number; waving: number; lookX?: number; hop?: { high: number; speed: number; flip: number } };
+export type Pose = { stride: number; walking: number; waving: number; lookX?: number; hop?: { high: number; speed: number; flip: number }; fall?: { pitch: number; sink: number } };
+
+/** How much lower the middle of a robot is lying down than standing up, in its own size. */
+export const LYING = 0.72;
 
 /**
  * The robot, as one moving figure: the visitor's own, and the ones inside the rooms. About 3 tall,
@@ -47,7 +50,7 @@ export class Bot {
     this.group.add(this.pivot);
   }
 
-  update(t: number, dt: number, { stride, walking, waving, lookX = 0, hop }: Pose) {
+  update(t: number, dt: number, { stride, walking, waving, lookX = 0, hop, fall }: Pose) {
     const j = this.joint, step = Math.sin(stride) * walking;
     const bob = Math.abs(Math.cos(stride)) * 0.1 * walking + Math.sin(t * 1.7) * 0.014 * (1 - walking);
     const sway = Math.sin(stride) * 0.05 * walking;
@@ -73,8 +76,17 @@ export class Bot {
     const stretch = up ? 1 + Math.min(0.09, Math.abs(hop!.speed) * 0.02) : 1 - this.squash * 0.2;
     const spin = hop ? hop.flip * hop.flip * (3 - 2 * hop.flip) * Math.PI * 2 : 0, middle = 1.3;
     this.pivot.scale.set(1 + (1 - stretch) * 0.6, stretch, 1 + (1 - stretch) * 0.6);
-    this.pivot.rotation.x = spin;
-    this.pivot.position.set(0, middle - Math.cos(spin) * middle, -Math.sin(spin) * middle);
+    const tip = spin + (fall?.pitch ?? 0);
+    this.pivot.rotation.x = tip;
+    this.pivot.position.set(0, middle - Math.cos(tip) * middle - (fall?.sink ?? 0) * LYING, -Math.sin(tip) * middle);
+    if (fall) {
+      // Arms out in front, legs anywhere.
+      const k = Math.min(1, Math.abs(fall.pitch));
+      j.arm_l.rotation.set(-1.9 * k, 0, -0.5 * k);
+      j.arm_r.rotation.set(-1.9 * k, 0, 0.5 * k);
+      j.leg_l.rotation.x = 0.35 * k;
+      j.leg_r.rotation.x = -0.15 * k;
+    }
     const k = 1 - Math.exp(-dt * 7), idle = Math.sin(t * 0.7) * 0.3 * (1 - walking);
     j.head.rotation.y += (lookX + idle - j.head.rotation.y) * k;
     j.head.rotation.z = -sway + waving * 0.1;

@@ -1,10 +1,14 @@
-import { angle, at as spotAt, smooth, step as along, towards, type V3 } from "./ground";
+import { drop, home, newBalls, rollBalls, type Ball } from "./balls";
+import { bump, over, tumble, whack, type Knock } from "./bump";
+import { angle, at as spotAt, dot, smooth, step as along, towards, unit, type V3 } from "./ground";
 import { PLACES, placeOf, type PlaceId } from "./places";
 import { headFor, leaving, newVisitor, roomOf, stopAt, walkInside, type RoomId, type RoomPlan, type Visitor } from "./rooms";
 import { TREES, flat, gateOf } from "./land";
 import { fly, halt, neighbours, newWalker, placeAt, pushOut, sendTo, sendToPoint, standOutside, stroll, walk, type Neighbour, type Steer, type Walker } from "./walk";
 
-export type Moment = "step" | "door" | "meet" | "stop" | "launch" | "moo" | "beam" | "drop" | "jump" | "land";
+export type Moment = "step" | "door" | "meet" | "stop" | "launch" | "moo" | "beam" | "drop" | "jump" | "land" | "kick" | "boot" | "bounce" | "splash" | "incoming" | "whack" | "shove" | "bowl" | "thud" | "up";
+/** Where it happened, and how hard (0..1). Left out when it's the visitor, or everywhere. */
+export type Where = { d: V3; hard: number };
 
 /** What the page needs to redraw for. Everything that changes every frame stays out of it. */
 export type View = {
@@ -31,6 +35,8 @@ const HIDEOUT = spotAt(-28, -40);
 const HOME = { d: HIDEOUT, face: towards(HIDEOUT, [0, 0, 1]), speed: 0, ready: true, idle: 0 };
 
 const [JUMP, PULL] = [4.4, 9.6]; // robot heights a second; it's a small planet, so they come down slowly
+const TALL = 0.036; // one robot height
+const EARSHOT = 0.7;
 
 const FADE = 0.42; // seconds; matches .planet-dark in planet.css
 
@@ -38,6 +44,11 @@ const FADE = 0.42; // seconds; matches .planet-dark in planet.css
 export class Stroll {
   walker: Walker = newWalker();
   neighbours: Neighbour[];
+  balls: Ball[] = newBalls();
+  /** The visitor, hit by a ball. */
+  knock: Knock | null = null;
+  /** Nobody gets knocked over who asked for less motion. */
+  calm = false;
   visitor: Visitor = newVisitor();
   plan: RoomPlan | null = null;
   private steer: Steer = { x: 0, y: 0, run: false };
@@ -52,7 +63,7 @@ export class Stroll {
   ready: (id: RoomId) => boolean = () => true;
   private pending: { run: () => void; t: number; room: RoomId | null } | null = null;
   private subs = new Set<() => void>();
-  private ears = new Set<(m: Moment) => void>();
+  private ears = new Set<(m: Moment, where?: Where) => void>();
   private lastStep = 0;
 
   constructor(crowd = 9) {
@@ -64,12 +75,13 @@ export class Stroll {
     return () => void this.subs.delete(f);
   };
   snapshot = () => this.view;
-  on(f: (m: Moment) => void) {
+  on(f: (m: Moment, where?: Where) => void) {
     this.ears.add(f);
     return () => void this.ears.delete(f);
   }
-  private say(m: Moment) {
-    this.ears.forEach((f) => f(m));
+  private say(m: Moment, where?: Where) {
+    if (where && angle(where.d, this.walker.d) > EARSHOT) return;
+    this.ears.forEach((f) => f(m, where));
   }
   private set(change: Partial<View>) {
     if (Object.entries(change).every(([k, v]) => this.view[k as keyof View] === v)) return;
@@ -83,7 +95,7 @@ export class Stroll {
 
   jump() {
     const { hop, view } = this;
-    if (!view.started || view.dark || this.ride || hop.count > 1) return;
+    if (!view.started || view.dark || this.ride || this.knock || hop.count > 1) return;
     hop.count++;
     hop.speed = hop.count === 1 ? JUMP : JUMP * 0.92;
     this.set({ moved: true });
@@ -157,6 +169,8 @@ export class Stroll {
   }
 
   private change(room: RoomId | null, run: () => void) {
+    this.knock = null;
+    this.balls.forEach((b) => b.lap && home(b));
     this.pending = { run, t: 0, room };
     this.set({ dark: true });
     this.say("door");
@@ -216,8 +230,9 @@ export class Stroll {
     }
 
     if (this.ride) return this.carry(this.ride, steer, dt);
-    walk(walker, steer, dt);
+    if (!this.falling(dt)) walk(walker, steer, dt);
     this.saucerWaits(dt);
+    this.play(dt);
     this.footstep(walker.stride / 0.026);
     if (stroll(this.neighbours, walker, this.time, dt) && this.view.started) this.say("meet");
     if (!this.view.started) return;
@@ -283,6 +298,7 @@ export class Stroll {
     w.speed = 0;
     Object.assign(this.hop, { high: 0, speed: 0, count: 0, flip: 0 });
     this.ride = { phase: "up", t: 0 };
+    this.knock = null;
     this.set({ ride: "up", moved: true, at: null, heading: null });
     this.say("beam");
   }
@@ -319,6 +335,36 @@ export class Stroll {
       }
     }
     stroll(this.neighbours, w, this.time, dt);
+    this.play(dt);
+  }
+
+  // ---------------------------------------------------------------- balls, and who gets in their way
+
+  /** Is the visitor on the way down, or on the way up again? */
+  private falling(dt: number) {
+    const { knock: k, walker: w } = this;
+    if (!k) return false;
+    w.speed = 0;
+    w.d = tumble(w.d, k, dt);
+    w.face = flat(w.d, w.face);
+    w.look = flat(w.d, w.look);
+    if (over(k)) this.knock = null;
+    return true;
+  }
+  private play(dt: number) {
+    const { walker: w, neighbours: all, knock, ride } = this;
+    const here = this.view.started && !ride && !knock, feet = here ? this.hop.high * TALL : null;
+    if (ride) this.balls.forEach(drop);
+    for (const b of rollBalls(this.balls, { w, feet }, all, dt)) {
+      this.say(b.kind, b.kind === "incoming" ? undefined : b); // that one is meant to be heard from afar
+      if (b.kind !== "whack" || this.calm) continue;
+      const ball = this.balls.find((o) => o.d === b.d)!, way = flat(w.d, unit(ball.vel)), behind = dot(way, w.face) > 0;
+      this.knock = whack(way, behind);
+      w.face = behind ? way : flat(w.d, [-way[0], -way[1], -way[2]]);
+      w.speed = 0;
+      Object.assign(this.hop, { high: 0, speed: 0, count: 0, flip: 0 });
+    }
+    for (const b of bump(all, w, here && this.hop.high * TALL < 0.02, dt)) this.say(b.kind, { d: b.d, hard: 1 });
   }
 
   private footstep(n: number) {

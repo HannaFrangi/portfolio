@@ -326,7 +326,7 @@ export class Robots {
     this.parts.forEach((p) => p.crowd.end());
   }
 
-  add(base: THREE.Matrix4, id: number, t: number, phase: number, walking: number, cheer: number) {
+  add(base: THREE.Matrix4, id: number, t: number, phase: number, walking: number, cheer: number, flail = 0) {
     const step = Math.sin(phase) * walking;
     const hop = cheer > 0 ? Math.abs(Math.sin(t * 7 + id)) * 0.5 * Math.min(1, cheer * 2) : 0;
     const bob = Math.abs(Math.cos(phase)) * 0.09 * walking + Math.sin(t * 1.7 + id) * 0.015 * (1 - walking) + hop;
@@ -341,6 +341,8 @@ export class Robots {
       else if (j === "arm_l") this.euler.set(-step * 0.7, 0, -0.16 - wave * 2.2);
       else if (j === "arm_r") this.euler.set(step * 0.7, 0, 0.16 + wave * (2.3 + Math.sin(t * 8 + id) * 0.3));
       else if (j === "head") this.euler.set(-wave * 0.15, lookY, 0);
+      if (flail && j.startsWith("arm")) this.euler.set(-0.7, 0, (j === "arm_l" ? -1 : 1) * (1.5 + Math.sin(t * 16 + id) * 0.5) * flail);
+      if (flail && j.startsWith("leg")) this.euler.x = (j === "leg_l" ? -0.6 : 0.35) * flail;
       this.pos.y += j.startsWith("leg") ? hop : bob;
       this.local.compose(this.pos, this.quat.setFromEuler(this.euler), this.one);
       part.crowd.add(this.body.multiplyMatrices(base, this.local), part.tinted ? TINTS[id % TINTS.length] : undefined);

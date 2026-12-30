@@ -2,6 +2,7 @@ import { SOLID } from "./garden";
 import { LAKE, ROAD_LAT, angle, at, clamp, cross, dot, height, latOf, smooth, step, towards, unit, type V3 } from "./ground";
 import { BODY, TREES, doorOf, flat, gateOf, local, random, spot, turned } from "./land";
 import { PLACES, placeOf, type Place, type PlaceId } from "./places";
+import type { Knock } from "./bump";
 
 /**
  * Walking about on the planet, with no graphics in it: where the ground is, what's in the way, and
@@ -20,25 +21,43 @@ export function floor(d: V3) {
 
 // ---------------------------------------------------------------- what's in the way
 
-/** Stops at walls, water and trunks, and slides along them. */
+export type Hit = { kind: "wall" | "tree" | "solid"; i: number };
+/** How far up each kind of thing reaches, for whatever comes flying. */
+const TALL_AS = { wall: 0.19, tree: 0.11, solid: 0.02 };
+
+/** Out of the walls, trunks and benches, sliding along them, and what was hit last. Only things taller than `high` count. */
+export function clear(d: V3, high = 0): { d: V3; hit: Hit | null } {
+  let at = d, hit: Hit | null = null;
+  if (high < TALL_AS.wall)
+    PLACES.forEach((p, i) => {
+      if (dot(at, p.d) < 0.97) return;
+      const { x, z } = local(p, at), w = p.walls;
+      const side = w.side + BODY, back = w.back + BODY, front = w.front + BODY;
+      if (Math.abs(x) >= side || z <= -back || z >= front) return;
+      const out = [side - Math.abs(x), z + back, front - z], least = Math.min(...out);
+      at = least === out[2] ? spot(p, x, front) : least === out[1] ? spot(p, x, -back) : spot(p, Math.sign(x || 1) * side, z);
+      hit = { kind: "wall", i };
+    });
+  if (high < TALL_AS.tree * 1.35)
+    TREES.forEach((t, i) => {
+      const r = 0.007 * t.size + BODY;
+      if (high > TALL_AS.tree * t.size || dot(at, t.d) <= 0.999 || angle(at, t.d) >= r) return;
+      at = step(t.d, towards(t.d, at), r);
+      hit = { kind: "tree", i };
+    });
+  if (high < TALL_AS.solid)
+    SOLID.forEach((o, i) => {
+      if (dot(at, o.d) <= 0.999 || angle(at, o.d) >= o.r + BODY * 0.6) return;
+      at = step(o.d, towards(o.d, at), o.r + BODY * 0.6);
+      hit = { kind: "solid", i };
+    });
+  return { d: at, hit };
+}
+
+/** The same for someone on foot, who stops at the water too. */
 export function pushOut(d: V3): V3 {
-  let at = d;
   const shore = LAKE.r * 1.12;
-  if (angle(at, LAKE.d) < shore) at = step(LAKE.d, towards(LAKE.d, at), shore);
-  for (const p of PLACES) {
-    if (dot(at, p.d) < 0.97) continue;
-    const { x, z } = local(p, at), w = p.walls;
-    const side = w.side + BODY, back = w.back + BODY, front = w.front + BODY;
-    if (Math.abs(x) >= side || z <= -back || z >= front) continue;
-    const out = [side - Math.abs(x), z + back, front - z], least = Math.min(...out);
-    at = least === out[2] ? spot(p, x, front) : least === out[1] ? spot(p, x, -back) : spot(p, Math.sign(x || 1) * side, z);
-  }
-  for (const t of TREES) {
-    const r = 0.007 * t.size + BODY;
-    if (dot(at, t.d) > 0.999 && angle(at, t.d) < r) at = step(t.d, towards(t.d, at), r);
-  }
-  for (const o of SOLID) if (dot(at, o.d) > 0.999 && angle(at, o.d) < o.r + BODY * 0.6) at = step(o.d, towards(o.d, at), o.r + BODY * 0.6);
-  return at;
+  return clear(angle(d, LAKE.d) < shore ? step(LAKE.d, towards(LAKE.d, d), shore) : d).d;
 }
 
 /** Standing at the door, or at the foot of the rocket? */
@@ -199,14 +218,14 @@ export function blend(a: V3, b: V3, k: number): V3 {
 
 // ---------------------------------------------------------------- the neighbours
 
-export type Neighbour = { id: number; d: V3; face: V3; to: V3; wait: number; stride: number; cheer: number; greeted: number };
+export type Neighbour = { id: number; d: V3; face: V3; to: V3; wait: number; stride: number; cheer: number; greeted: number; knock: Knock | null };
 
 export function neighbours(n: number): Neighbour[] {
   const r = random(77);
   return Array.from({ length: n }, (_, id) => {
     // Nobody stands where the visitor starts.
     const d = at(-8 + (id * 340) / n + r() * 14, ROAD_LAT + (r() - 0.5) * 2.4);
-    return { id, d, face: flat(d, cross(d, [0, 0, 1])), to: d, wait: r() * 4, stride: 0, cheer: 0, greeted: -99 };
+    return { id, d, face: flat(d, cross(d, [0, 0, 1])), to: d, wait: r() * 4, stride: 0, cheer: 0, greeted: -99, knock: null };
   });
 }
 
@@ -214,6 +233,7 @@ export function neighbours(n: number): Neighbour[] {
 export function stroll(all: Neighbour[], w: Walker, t: number, dt: number, random = Math.random): Neighbour | null {
   let met: Neighbour | null = null;
   for (const n of all) {
+    if (n.knock) continue; // busy falling over
     n.cheer = Math.max(0, n.cheer - dt);
     const near = angle(n.d, w.d);
     if (near < 0.1 && t - n.greeted > 25) {
@@ -245,7 +265,8 @@ export function stroll(all: Neighbour[], w: Walker, t: number, dt: number, rando
     if (angle(next, w.d) > 0.022) {
       if (angle(n.d, next) > 1e-6) n.face = flat(next, blend(n.face, towards(n.d, next), 1 - Math.exp(-dt * 6)));
       n.stride += angle(n.d, next);
-      n.d = next;
+      // Whoever was knocked off the road finds a way back round what's in between.
+      n.d = Math.abs(latOf(next) - ROAD_LAT) > 2.2 ? pushOut(next) : next;
     } else n.wait = 1.2;
   }
   return met;
