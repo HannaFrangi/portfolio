@@ -1,14 +1,17 @@
 import { drop, home, newBalls, rollBalls, type Ball } from "./balls";
-import { bump, over, tumble, whack, type Knock } from "./bump";
-import { angle, at as spotAt, dot, smooth, step as along, towards, unit, type V3 } from "./ground";
+import { bonk, bump, over, tumble, whack, type Knock } from "./bump";
+import { BUSHES } from "./garden";
+import { angle, at as spotAt, clamp, dot, smooth, step as along, towards, unit, type V3 } from "./ground";
 import { PLACES, placeOf, type PlaceId } from "./places";
 import { headFor, leaving, newVisitor, roomOf, stopAt, walkInside, type RoomId, type RoomPlan, type Visitor } from "./rooms";
 import { TREES, flat, gateOf } from "./land";
-import { fly, halt, neighbours, newWalker, placeAt, pushOut, sendTo, sendToPoint, standOutside, stroll, walk, type Neighbour, type Steer, type Walker } from "./walk";
+import { fly, halt, neighbours, newWalker, placeAt, pushOut, sendTo, sendToPoint, floor, standOutside, stroll, walk, type Hit, type Neighbour, type Steer, type Walker } from "./walk";
 
-export type Moment = "step" | "door" | "meet" | "stop" | "launch" | "moo" | "beam" | "drop" | "jump" | "land" | "kick" | "boot" | "bounce" | "splash" | "incoming" | "whack" | "shove" | "bowl" | "thud" | "up";
+export type Moment = "step" | "door" | "meet" | "stop" | "launch" | "moo" | "beam" | "drop" | "jump" | "land" | "kick" | "boot" | "bounce" | "splash" | "incoming" | "whack" | "shove" | "bowl" | "thud" | "up" | "tree" | "rustle" | "rattle" | "clang" | "knock" | "bonk";
 /** Where it happened, and how hard (0..1). Left out when it's the visitor, or everywhere. */
-export type Where = { d: V3; hard: number };
+export type Where = { d: V3; hard: number; what?: Shake };
+/** Something that was hit and is still moving: which one, for how long, how hard (0..1), and which way it was pushed. */
+export type Shake = { kind: Exclude<Hit["kind"], "wall"> | "bush"; i: number; t: number; hard: number; way: V3 };
 
 /** What the page needs to redraw for. Everything that changes every frame stays out of it. */
 export type View = {
@@ -37,6 +40,9 @@ const HOME = { d: HIDEOUT, face: towards(HIDEOUT, [0, 0, 1]), speed: 0, ready: t
 const [JUMP, PULL] = [4.4, 9.6]; // robot heights a second; it's a small planet, so they come down slowly
 const TALL = 0.036; // one robot height
 const EARSHOT = 0.7;
+export const SHAKES = 1.9; // seconds until something stands still again
+const SPRINT = 0.15; // straight into something at this speed is a crash
+const SOUND: Record<Shake["kind"], Moment> = { tree: "tree", bush: "rustle", fence: "rattle", lamp: "clang", sign: "rattle", bench: "knock", log: "knock", rock: "knock" };
 
 const FADE = 0.42; // seconds; matches .planet-dark in planet.css
 
@@ -49,6 +55,10 @@ export class Stroll {
   knock: Knock | null = null;
   /** Nobody gets knocked over who asked for less motion. */
   calm = false;
+  shakes: Shake[] = [];
+  /** What the visitor is leaning on or standing in, so it only counts once, and since when they let go. */
+  private against = { id: "", t: 0 };
+  private brushed = new Set<string>();
   visitor: Visitor = newVisitor();
   plan: RoomPlan | null = null;
   private steer: Steer = { x: 0, y: 0, run: false };
@@ -230,7 +240,8 @@ export class Stroll {
     }
 
     if (this.ride) return this.carry(this.ride, steer, dt);
-    if (!this.falling(dt)) walk(walker, steer, dt);
+    if (!this.falling(dt)) walk(walker, steer, dt, this.hop.high * TALL);
+    this.collide(dt);
     this.saucerWaits(dt);
     this.play(dt);
     this.footstep(walker.stride / 0.026);
@@ -345,18 +356,69 @@ export class Stroll {
     const { knock: k, walker: w } = this;
     if (!k) return false;
     w.speed = 0;
-    w.d = tumble(w.d, k, dt);
+    w.d = tumble(w.d, k, dt).d;
+    w.hit = null;
     w.face = flat(w.d, w.face);
     w.look = flat(w.d, w.look);
     if (over(k)) this.knock = null;
     return true;
   }
+  /** What the visitor walked into this moment. */
+  private collide(dt: number) {
+    const { walker: w, against } = this, { hit } = w, id = hit ? hit.kind + hit.i : "";
+    if (!hit) {
+      if (against.id && (against.t += dt) > 0.35) against.id = "";
+      return;
+    }
+    against.t = 0;
+    const auto = w.route.length > 0;
+    if (hit.kind === "fence" && auto && !this.hop.count) this.jump();
+    if (id === against.id || hit.into < 0.02 || !this.view.started) return;
+    against.id = id;
+    this.shake(hit.kind, hit.i, hit.into / 0.23, hit.way, w.d);
+    if (hit.into < SPRINT || auto || hit.kind === "wall") return;
+    w.speed *= 0.25;
+    if (hit.kind !== "rock" || this.calm) return;
+    this.knock = bonk(flat(w.d, [-hit.way[0], -hit.way[1], -hit.way[2]]));
+    w.face = flat(w.d, hit.way);
+    Object.assign(this.hop, { high: 0, speed: 0, count: 0, flip: 0 });
+    this.say("bonk", { d: w.d, hard: 1 });
+  }
+  /** Sets something moving, unless it's a building or already moving harder than that. */
+  private shake(kind: Shake["kind"] | "wall", i: number, hard: number, way: V3, d: V3) {
+    if (kind === "wall") return;
+    const what: Shake = { kind, i, t: 0, hard: clamp(hard, 0.15, 1), way }, was = this.shakes.find((s) => s.kind === kind && s.i === i);
+    if (was && was.hard * Math.exp(-was.t * 3) > what.hard) return;
+    this.say(SOUND[kind], { d, hard: what.hard, what });
+    if (!this.calm) this.shakes = [...this.shakes.filter((s) => s !== was), what];
+  }
+  /** Whoever goes through a bush, and balls that go through the leaves of a tree. */
+  private brush() {
+    const { walker: w } = this, inside = new Set<string>();
+    const by = (who: string, d: V3, way: V3, speed: number, high: number) => {
+      const touch = (kind: "bush" | "tree", i: number) => {
+        const id = `${who}-${kind}${i}`;
+        inside.add(id);
+        if (!this.brushed.has(id)) this.shake(kind, i, speed * 3, way, d);
+      };
+      if (high < 0.018) BUSHES.forEach((b, i) => dot(d, b.d) > 0.999 && angle(d, b.d) < b.size * 0.24 + 0.005 && touch("bush", i));
+      else TREES.forEach((t, i) => dot(d, t.d) > 0.998 && high > 0.032 && high < 0.1 * t.size && angle(d, t.d) < 0.034 * t.size && touch("tree", i));
+    };
+    if (this.view.started && !this.ride && !this.knock && w.speed > 0.03) by("me", w.d, w.face, w.speed, this.hop.high * TALL);
+    for (const b of this.balls) {
+      const speed = b.lap ? 0.4 : Math.hypot(...b.vel);
+      if (speed > 0.04) by(`ball${b.id}`, b.d, b.lap ? b.lap.way : unit(b.vel), speed, b.high - floor(b.d));
+    }
+    this.brushed = inside;
+  }
+
   private play(dt: number) {
     const { walker: w, neighbours: all, knock, ride } = this;
     const here = this.view.started && !ride && !knock, feet = here ? this.hop.high * TALL : null;
     if (ride) this.balls.forEach(drop);
     for (const b of rollBalls(this.balls, { w, feet }, all, dt)) {
-      this.say(b.kind, b.kind === "incoming" ? undefined : b); // that one is meant to be heard from afar
+      this.say(b.kind, b.kind === "incoming" ? undefined : { d: b.d, hard: b.hard }); // that one is meant to be heard from afar
+      if (b.hit) this.shake(b.hit.kind, b.hit.i, b.hard, b.way!, b.d);
       if (b.kind !== "whack" || this.calm) continue;
       const ball = this.balls.find((o) => o.d === b.d)!, way = flat(w.d, unit(ball.vel)), behind = dot(way, w.face) > 0;
       this.knock = whack(way, behind);
@@ -364,7 +426,13 @@ export class Stroll {
       w.speed = 0;
       Object.assign(this.hop, { high: 0, speed: 0, count: 0, flip: 0 });
     }
-    for (const b of bump(all, w, here && this.hop.high * TALL < 0.02, dt)) this.say(b.kind, { d: b.d, hard: 1 });
+    for (const b of bump(all, w, here && this.hop.high * TALL < 0.02, dt)) {
+      if (b.kind !== "crash") this.say(b.kind, { d: b.d, hard: 1 });
+      else if (b.hit) this.shake(b.hit.kind, b.hit.i, 0.8, b.way!, b.d);
+    }
+    this.brush();
+    for (const s of this.shakes) s.t += dt;
+    if (this.shakes.some((s) => s.t > SHAKES)) this.shakes = this.shakes.filter((s) => s.t <= SHAKES);
   }
 
   private footstep(n: number) {

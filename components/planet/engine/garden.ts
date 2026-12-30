@@ -1,61 +1,82 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { LAKE, RAIL_LAT, angle, at, height, step, type V3 } from "@/lib/planet/ground";
-import { BENCHES, BUSHES, FENCES, KERB, KINDS, LILIES, LOGS, MUSHROOMS, REEDS, ROCKS, SIGNS, kindOf, wild, type Plant } from "@/lib/planet/garden";
+import { BENCHES, BUSHES, FENCES, KERB, KINDS, LAMPS, LILIES, LOGS, MUSHROOMS, REEDS, ROCKS, SIGNS, kindOf, wild, type Plant } from "@/lib/planet/garden";
 import { TREES, flat } from "@/lib/planet/land";
-import { Crowd, LAMPS, meshNamed, plain, stand, type Assets } from "./parts";
-import { leafMaterial, meadowMaterial, paintedMaterial, paneMaterial } from "./shade";
+import { Crowd, meshNamed, plain, stand, type Assets } from "./parts";
+import type { Shake } from "@/lib/planet/stroll";
+import { bulbMaterial, leafMaterial, meadowMaterial, paintedMaterial, postMaterial, railMaterial } from "./shade";
 
 const TREE = 0.128;
 const WATER = -0.0158; // the lake's surface
 const SIGHT = 0.95; // how far round the planet anything is drawn from the ground
 
-type Bed = { crowd: Crowd; plants: { d: V3; m: THREE.Matrix4; tint: THREE.Color }[]; sight: number; small: boolean };
+/** `slot` is its number among the ones being drawn, or -1. */
+type Placed = { d: V3; m: THREE.Matrix4; tint: THREE.Color; slot: number };
+type Bed = { crowd: Crowd; plants: Placed[]; sight: number; small: boolean };
+
+/** How far each kind tips over when it's hit (radians), and how fast it swings. */
+const SWING: Record<Shake["kind"], [number, number]> = { tree: [0.13, 15], bush: [0.4, 21], fence: [0.2, 26], lamp: [0.12, 15], sign: [0.34, 24], bench: [0.05, 30], log: [0.04, 30], rock: [0.03, 34] };
+/** When a lamp that was hit is out, in seconds. Three blinks at most: more than that a second is bad for some eyes. */
+const OUT = [[0.03, 0.16], [0.42, 0.52], [0.8, 1.15]];
+const DARK = new THREE.Color(0.06, 0.06, 0.06);
 
 /** Everything that grows or stands along the way. From the ground, only what's this side of the horizon is drawn. */
 export class Garden {
   group = new THREE.Group();
   private beds: Bed[] = [];
+  /** Where everything that can shake is drawn: a lamp is a post and a bulb. */
+  private named = new Map<string, { bed: Bed; p: Placed; bulb: boolean }[]>();
+  private moving = new Set<string>();
+  private turn = new THREE.Matrix4();
+  private axis = new THREE.Vector3();
+  private m = new THREE.Matrix4();
   private seen: V3 | null = null;
   private from = 0;
 
   constructor({ garden }: Assets, { low, reduced }: { low: boolean; reduced: boolean }) {
     const shape = (name: string) => plain(meshNamed(garden, name)!);
     const leaves = leafMaterial(!reduced), solid = paintedMaterial(), m = new THREE.Matrix4();
-    const bed = (geometry: THREE.BufferGeometry, material: THREE.Material, plants: Plant[], o: { sink?: number; level?: number; shadow?: boolean; sight?: number; small?: boolean; tint?: (k: number, c: THREE.Color) => void } = {}) => {
+    const bed = (geometry: THREE.BufferGeometry, material: THREE.Material, plants: Plant[], o: { sink?: number; level?: number; shadow?: boolean; sight?: number; small?: boolean; tint?: (k: number, c: THREE.Color) => void; name?: (i: number) => string; bulb?: boolean } = {}) => {
       const crowd = new Crowd(geometry, material, Math.max(1, plants.length), o.shadow ?? true);
       crowd.mesh.receiveShadow = true;
       const placed = plants.map(({ d, size, turn, face, tint = 0.5 }) => {
         const c = new THREE.Color(1, 1, 1);
         o.tint?.(tint, c);
-        return { d, m: stand(m, d, face ?? null, size, o.level ?? height(d) - (o.sink ?? 0.0015), turn).clone(), tint: c };
+        return { d, m: stand(m, d, face ?? null, size, o.level ?? height(d) - (o.sink ?? 0.0015), turn).clone(), tint: c, slot: -1 };
       });
-      this.beds.push({ crowd, plants: placed, sight: o.sight ?? SIGHT, small: o.small ?? false });
+      const made: Bed = { crowd, plants: placed, sight: o.sight ?? SIGHT, small: o.small ?? false };
+      this.beds.push(made);
+      if (o.name) placed.forEach((p, i) => this.named.set(o.name!(i), [...(this.named.get(o.name!(i)) ?? []), { bed: made, p, bulb: o.bulb ?? false }]));
       this.group.add(crowd.mesh);
     };
     // No two trees quite the same green.
     const vary = (k: number, c: THREE.Color) => c.setRGB(0.9 + k * 0.22, 0.94 + ((k * 7.3) % 1) * 0.12, 0.86 + ((k * 3.7) % 1) * 0.2);
 
-    KINDS.forEach((name, i) =>
-      bed(shape(name), leaves, TREES.filter((t) => kindOf(t) === i).map((t) => ({ d: t.d, size: TREE * t.size * (i === 1 ? 1.1 : 1), turn: t.turn, tint: (t.turn * 5.7) % 1 })), { sink: 0.003, sight: 1.15, tint: vary }));
-    bed(shape("bush"), leaves, BUSHES.filter((p) => p.tint! < 0.62), { sink: 0.004, tint: vary, small: low });
-    bed(shape("bush_bloom"), leaves, BUSHES.filter((p) => p.tint! >= 0.62), { sink: 0.004, tint: vary, small: low });
+    KINDS.forEach((name, i) => {
+      const these = TREES.flatMap((t, k) => (kindOf(t) === i ? [k] : []));
+      bed(shape(name), leaves, these.map((k) => TREES[k]).map((t) => ({ d: t.d, size: TREE * t.size * (i === 1 ? 1.1 : 1), turn: t.turn, tint: (t.turn * 5.7) % 1 })), { sink: 0.003, sight: 1.15, tint: vary, name: (k) => `tree${these[k]}` });
+    });
+    for (const bloom of [false, true]) {
+      const these = BUSHES.flatMap((p, k) => (p.tint! >= 0.62 === bloom ? [k] : []));
+      bed(shape(bloom ? "bush_bloom" : "bush"), leaves, these.map((k) => BUSHES[k]), { sink: 0.004, tint: vary, small: low, name: (k) => `bush${these[k]}` });
+    }
     bed(shape("reeds"), leaves, REEDS, { sink: 0.002, tint: vary, shadow: false });
     const grey = (k: number, c: THREE.Color) => c.setScalar(0.72 + k * 0.3);
-    bed(shape("stone_a"), solid, ROCKS, { sink: 0.002, tint: grey });
+    bed(shape("stone_a"), solid, ROCKS, { sink: 0.002, tint: grey, name: (i) => `rock${i}` });
     bed(shape("stone_b"), solid, KERB, { sink: 0.002, tint: grey, small: true });
     bed(shape("mushrooms"), solid, MUSHROOMS, { shadow: false, sight: 0.6, small: true });
-    bed(shape("log"), solid, LOGS, { small: true });
-    bed(shape("bench"), solid, BENCHES, { small: true });
-    bed(shape("signpost"), solid, SIGNS, { small: true });
-    bed(shape("fence"), solid, FENCES, { small: true });
+    bed(shape("log"), solid, LOGS, { small: true, name: (i) => `log${i}` });
+    bed(shape("bench"), solid, BENCHES, { small: true, name: (i) => `bench${i}` });
+    bed(shape("signpost"), solid, SIGNS, { small: true, name: (i) => `sign${i}` });
+    bed(shape("fence"), solid, FENCES, { small: true, name: (i) => `fence${i}` });
     bed(shape("lilypads"), solid, LILIES, { level: WATER, shadow: false });
     const lamps = LAMPS.map((d) => ({ d, size: 0.108, turn: 0 }));
-    bed(shape("lamp"), solid, lamps, { sight: 1.1 });
-    bed(shape("lamp_glow"), paneMaterial(), lamps, { sight: 1.1, shadow: false });
+    bed(shape("lamp"), postMaterial(), lamps, { sight: 1.1, name: (i) => `lamp${i}` });
+    bed(shape("lamp_glow"), bulbMaterial(), lamps, { sight: 1.1, shadow: false, name: (i) => `lamp${i}`, bulb: true });
     bed(flower(), meadowMaterial(), wild(low ? 420 : 1700), { sink: 0.0006, shadow: false, sight: 0.55, small: true, tint: (k, c) => c.set(WILD[Math.floor(k * WILD.length)]) });
 
-    this.group.add(...rail(solid));
+    this.group.add(...rail(railMaterial()));
   }
 
   /** Leaves out whatever is round the back of the planet, and from high up whatever is too small to see. */
@@ -68,8 +89,32 @@ export class Garden {
     for (const { crowd, plants, sight, small } of this.beds) {
       const reach = Math.min(sight + further, horizon + 0.42);
       crowd.begin();
-      if (!small || r < 1.9) for (const p of plants) if (angle(p.d, here) < reach) crowd.add(p.m, p.tint);
+      for (const p of plants) p.slot = (!small || r < 1.9) && angle(p.d, here) < reach ? crowd.add(p.m, p.tint) : -1;
       crowd.end();
+    }
+  }
+
+  /** Swings whatever was hit about its foot. `lamps` are the pools of light on the ground, one for each. */
+  shake(shakes: Shake[], lamps: THREE.Vector3[]) {
+    const { m, turn, axis } = this, still = new Set(this.moving);
+    this.moving.clear();
+    for (const s of shakes) {
+      const id = s.kind + s.i;
+      still.delete(id);
+      this.moving.add(id);
+      const [far, fast] = SWING[s.kind], a = far * s.hard * Math.exp(-s.t * 3) * Math.sin(s.t * fast);
+      const out = s.kind === "lamp" && s.hard > 0.5 && OUT.some(([from, to]) => s.t > from && s.t < to);
+      for (const { bed, p, bulb } of this.named.get(id) ?? []) {
+        if (p.slot < 0) continue;
+        axis.set(...p.d).cross(new THREE.Vector3(...s.way)).normalize();
+        const foot = new THREE.Vector3().setFromMatrixPosition(p.m);
+        bed.crowd.set(p.slot, m.copy(p.m).setPosition(0, 0, 0).premultiply(turn.makeRotationAxis(axis, a)).setPosition(foot), bulb ? (out ? DARK : p.tint) : undefined);
+      }
+      if (s.kind === "lamp") lamps[s.i].set(...(out ? ([0, 0, 0] as const) : LAMPS[s.i]));
+    }
+    for (const id of still) {
+      for (const { bed, p } of this.named.get(id) ?? []) if (p.slot >= 0) bed.crowd.set(p.slot, p.m, p.tint);
+      if (id.startsWith("lamp")) lamps[+id.slice(4)].set(...LAMPS[+id.slice(4)]);
     }
   }
 }

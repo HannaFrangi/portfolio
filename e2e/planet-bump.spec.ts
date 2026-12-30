@@ -1,10 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { BALL, type Ball } from "../lib/planet/balls";
-import { LAKE, ROAD_LAT, angle, at, cross, dot, latOf, step, type V3 } from "../lib/planet/ground";
-import { flat, local } from "../lib/planet/land";
+import { LAKE, ROAD_LAT, angle, at, cross, dot, height, latOf, step, towards, type V3 } from "../lib/planet/ground";
+import { BUSHES, FENCES, SOLID } from "../lib/planet/garden";
+import { TREES, flat, local, turned } from "../lib/planet/land";
 import { PLACES } from "../lib/planet/places";
 import { Stroll } from "../lib/planet/stroll";
-import { floor } from "../lib/planet/walk";
+import { clear, floor, placeAt } from "../lib/planet/walk";
 
 const DT = 1 / 60;
 const FORWARD = { x: 0, y: 1, run: false }, SPRINT = { x: 0, y: 1, run: true }, STILL = { x: 0, y: 0, run: false };
@@ -208,4 +209,161 @@ test.describe("things that react on the planet", () => {
     expect(visit.knock).toBeNull();
     expect(BALL).toBeGreaterThan(0);
   });
+
+  // ---------------------------------------------------------------- things that stand there
+
+  /** Puts the visitor a little way off, looking straight at it, with nothing else in between. */
+  function facing(d: V3, away: number, from: V3 = [0, 0, 1]) {
+    const it = alone(3);
+    it.visit.balls.length = 0;
+    const w = it.visit.walker;
+    for (let a = 0; a < 6.28; a += 0.2) {
+      const side = turned(d, flat(d, from), a), here = step(d, side, away);
+      const free = [1, 0.8, 0.6].every((k) => !clear(step(d, side, away * k)).hit) && !placeAt(here) && angle(here, LAKE.d) > LAKE.r * 1.25;
+      if (!free) continue;
+      w.d = here;
+      w.look = w.face = towards(here, d);
+      return it;
+    }
+    return null;
+  }
+  const kinds = ["tree", "rock", "bench", "log", "sign", "fence", "lamp"] as const;
+  const some = (kind: (typeof kinds)[number]) => (kind === "tree" ? TREES.map((t, i) => ({ d: t.d, i })) : SOLID.filter((o) => o.kind === kind)).slice(0, 12);
+
+  for (const kind of kinds)
+    test(`a ${kind} is in the way, and feels it`, () => {
+      let tried = 0;
+      for (const o of some(kind))
+        for (const steer of [FORWARD, SPRINT]) {
+          const it = facing(o.d, 0.09);
+          if (!it) continue;
+          tried++;
+          const { visit, run } = it, from = visit.walker.d;
+          visit.push(steer);
+          let hardest = 0;
+          run(1.2, () => {
+            for (const s of visit.shakes) if (s.kind === kind && s.i === o.i) hardest = Math.max(hardest, s.hard);
+            expect(sunk(visit.walker.d), "standing in something").toBeLessThan(1e-6);
+            return false;
+          });
+          expect(hardest, `${kind} ${o.i}`).toBeGreaterThan(steer.run ? 0.5 : 0.1);
+          // Round things can be slid past; a fence can't.
+          if (kind === "fence") expect(angle(from, visit.walker.d), "went through it").toBeLessThan(0.14);
+          // It stands still again by itself.
+          visit.push(STILL);
+          run(4);
+          expect(visit.shakes).toEqual([]);
+        }
+      expect(tried).toBeGreaterThan(5);
+    });
+
+  test("sprinting into a rock ends on the back, walking into one doesn't", () => {
+    for (const steer of [FORWARD, SPRINT]) {
+      const { visit, heard, run } = some("rock").map((o) => facing(o.d, 0.09)).find(Boolean)!;
+      visit.push(steer);
+      let lie = 0;
+      run(1, () => {
+        lie = Math.min(lie, visit.knock?.lie ?? 0);
+        return !!visit.knock;
+      });
+      visit.push(STILL);
+      expect(lie < -1).toBe(steer.run);
+      expect(heard.includes("bonk")).toBe(steer.run);
+      run(3);
+      expect(visit.knock).toBeNull();
+    }
+  });
+
+  test("a bush rustles and lets the visitor through", () => {
+    const it = BUSHES.map((b, i) => ({ b, i, it: facing(b.d, 0.06) })).find((o) => o.it && !clear(o.b.d).hit)!, { visit, heard, run } = it.it!;
+    visit.push(FORWARD);
+    run(0.8, () => angle(visit.walker.d, it.b.d) < 0.006);
+    expect(angle(visit.walker.d, it.b.d)).toBeLessThan(0.012);
+    expect(heard.filter((m) => m === "rustle")).toHaveLength(1);
+    expect(visit.shakes.some((s) => s.kind === "bush" && s.i === it.i)).toBe(true);
+  });
+
+  test("a fence can be jumped, and a walk to a spot behind one jumps it by itself", () => {
+    for (const byHand of [true, false]) {
+      const fence = FENCES[1], { visit, heard, run } = facing(fence.d, 0.06, [0, 0, -1])!, w = visit.walker;
+      const there = step(fence.d, towards(fence.d, w.d).map((v) => -v) as unknown as V3, 0.06);
+      if (byHand) {
+        visit.push(FORWARD);
+        run(0.1);
+        visit.jump();
+      } else visit.walkTo(there);
+      run(2, () => angle(w.d, there) < 0.015);
+      expect(angle(w.d, there), byHand ? "by hand" : "by itself").toBeLessThan(0.016);
+      expect(heard).toContain("jump");
+    }
+  });
+
+  test("from anywhere on the planet, any place on the list can be reached", () => {
+    let a = 23;
+    const random = () => (a = (a * 16807) % 2147483647) / 2147483647;
+    const stuck: string[] = [];
+    for (let n = 0; n < 600; n++) {
+      const y = random() * 2 - 1, turn = random() * 6.283, r = Math.sqrt(1 - y * y), d: V3 = [Math.cos(turn) * r, Math.sin(turn) * r, y];
+      if (angle(d, LAKE.d) < LAKE.r * 1.13 || clear(d).hit || placeAt(d)) continue;
+      const visit = new Stroll(0), p = PLACES[n % PLACES.length];
+      visit.start();
+      visit.walker.d = d;
+      visit.walker.look = visit.walker.face = flat(d, [0.3, 0.4, 0.8]);
+      visit.goTo(p.id);
+      const there = () => (p.inside ? visit.view.room === p.id : visit.view.at === p.id && !visit.view.heading);
+      let t = 0;
+      for (; t < 45 && !there() && !visit.view.room; t += DT) {
+        visit.tick(DT);
+        if (visit.knock) throw new Error(`fell over on the way to ${p.id}`);
+      }
+      if (!there()) stuck.push(`${p.id} from ${d.map((v) => v.toFixed(3))}: ${visit.view.room ?? `at ${visit.walker.d.map((v) => v.toFixed(3))}, up against ${JSON.stringify(visit.walker.hit)}`}`);
+    }
+    expect(stuck).toEqual([]);
+  });
+
+  test("balls and robots shake what they hit, and robots find their way round a fence", () => {
+    const tree = TREES.findIndex((t) => facing(t.d, 0.09)), { visit, run } = facing(TREES[tree].d, 0.09)!;
+    visit.balls = [{ ...new Stroll(0).balls[0], d: step(TREES[tree].d, towards(TREES[tree].d, visit.walker.d), 0.05) }];
+    const [ball] = visit.balls, way = towards(ball.d, TREES[tree].d);
+    ball.high = height(ball.d);
+    ball.vel = [way[0] * 0.5, way[1] * 0.5, way[2] * 0.5];
+    run(1, () => visit.shakes.length > 0);
+    expect(visit.shakes[0]).toMatchObject({ kind: "tree", i: tree });
+
+    for (const f of FENCES) {
+      const walk = new Stroll(1), [n] = walk.neighbours;
+      walk.start();
+      walk.walker.d = at(lonOf(f.d) + 120, ROAD_LAT);
+      n.d = step(f.d, flat(f.d, [0, 0, 1]), 0.03);
+      n.wait = 0.1;
+      for (let i = 0; i < 60 * 60; i++) walk.tick(DT);
+      expect(Math.abs(latOf(n.d) - ROAD_LAT)).toBeLessThan(3);
+    }
+  });
+
+  test("with less motion, things are solid but nothing shakes or falls", () => {
+    const { visit, run } = some("rock").map((o) => facing(o.d, 0.09)).find(Boolean)!;
+    visit.calm = true;
+    visit.push(SPRINT);
+    run(2, () => {
+      expect(visit.shakes).toEqual([]);
+      expect(visit.knock).toBeNull();
+      expect(sunk(visit.walker.d)).toBeLessThan(1e-6);
+      return false;
+    });
+  });
+
+  test("a click on something solid doesn't leave the robot running on the spot", () => {
+    for (const kind of ["bench", "log", "rock"] as const) {
+      const o = some(kind).find((s) => facing(s.d, 0.12))!, { visit, run } = facing(o.d, 0.12)!;
+      visit.walkTo(o.d);
+      run(6);
+      expect(visit.walker.route, kind).toEqual([]);
+      expect(visit.walker.speed, kind).toBe(0);
+    }
+  });
 });
+
+/** How far inside something. */
+const sunk = (d: V3) => Math.hypot(...clear(d).d.map((v, k) => v - d[k]));
+const lonOf = (d: V3) => (Math.atan2(d[0], d[1]) * 180) / Math.PI;

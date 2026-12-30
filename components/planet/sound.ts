@@ -135,6 +135,19 @@ export class Sound {
     } else if (m === "thud") {
       this.thump(110, 0.26);
       [0, 0.07, 0.13].forEach((at) => this.ping(1300 + Math.random() * 900, { type: "triangle", long: 0.09, loud: 0.05, at }));
+    } else if (m === "tree") {
+      this.thump(125, 0.1 + hard * 0.2);
+      this.noise({ from: 3600, to: 1500, long: 0.5 + hard * 0.6, loud: 0.03 + hard * 0.07, type: "bandpass", at: 0.04 });
+    } else if (m === "rustle") this.noise({ from: 4200, to: 1900, long: 0.32, loud: 0.03 + hard * 0.05, type: "bandpass" });
+    else if (m === "rattle") [0, 0.06, 0.13, 0.22].forEach((at, i) => this.ping(420 + (i % 2) * 130 + Math.random() * 40, { type: "triangle", long: 0.07, loud: (0.05 + hard * 0.11) * (1 - i * 0.2), to: 240, at }));
+    else if (m === "clang") {
+      // A hollow post: notes that don't belong together, dying away slowly.
+      [1, 2.76, 5.4].forEach((k, i) => this.ping(392 * k, { long: 1.3 - i * 0.35, loud: (0.05 + hard * 0.1) / (i + 1) }));
+      if (hard > 0.5) this.noise({ from: 5200, to: 3800, long: 0.3, loud: 0.035, type: "bandpass", at: 0.42 });
+    } else if (m === "knock") this.thump(170, 0.06 + hard * 0.16);
+    else if (m === "bonk") {
+      this.ping(330, { type: "triangle", long: 0.24, loud: 0.3, to: 150 });
+      [12, 11, 9].forEach((n, i) => this.ping(note(n), { at: 0.3 + i * 0.13, long: 0.22, loud: 0.045 }));
     } else if (m === "up") [0, 1].forEach((i) => this.ping(560 * 1.4 ** i, { type: "square", long: 0.1, loud: 0.04, at: i * 0.12 }));
     else if (m === "moo") {
       this.ping(138, { type: "sawtooth", long: 0.5, loud: 0.05, to: 172 });

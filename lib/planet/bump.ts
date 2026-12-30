@@ -1,6 +1,6 @@
 import { angle, smooth, step, towards, type V3 } from "./ground";
 import { flat } from "./land";
-import { blend, pushOut, type Neighbour, type Walker } from "./walk";
+import { blend, pushOut, tread, type Hit, type Neighbour, type Walker } from "./walk";
 
 /** Running into each other. No graphics in it: who falls which way, for how long, and how it looks at any moment. */
 
@@ -21,6 +21,9 @@ export const bowl = (way: V3, speed: number, up: number): Knock => ({ way, speed
 /** Flat on the face, or the back if it came from the front, and quickly up again: this one is the visitor, who wants to get on. */
 export const whack = (way: V3, behind: boolean): Knock => ({ way, speed: 0.2, t: 0, up: 0.075, lie: behind ? 1.45 : -1.4, turns: 0, rest: 0.45 });
 
+/** Off a rock and onto the back. */
+export const bonk = (way: V3): Knock => ({ way, speed: 0.13, t: 0, up: 0.07, lie: -1.4, turns: 0, rest: 0.4 });
+
 export const flying = (k: Knock) => k.t < air(k);
 export const over = (k: Knock) => k.t >= air(k) + k.rest + RISE;
 
@@ -37,16 +40,16 @@ export function poseOf(k: Knock) {
   };
 }
 
-/** Moves whoever was hit. Returns where to, staying out of walls and water; `k` is over when `over(k)`. */
-export function tumble(d: V3, k: Knock, dt: number): V3 {
+/** Moves whoever was hit, and says what they ran into. They stay out of walls and water; it's over when `over(k)`. */
+export function tumble(d: V3, k: Knock, dt: number) {
   const slide = flying(k) ? 1 : Math.exp(-(k.t - air(k)) * 7);
-  const next = pushOut(step(d, k.way, k.speed * slide * dt));
+  const next = tread(step(d, k.way, k.speed * slide * dt), poseOf(k).high);
   k.t += dt;
-  k.way = flat(next, k.way);
+  k.way = flat(next.d, k.way);
   return next;
 }
 
-export type Bump = { kind: "shove" | "bowl" | "thud" | "up"; d: V3 };
+export type Bump = { kind: "shove" | "bowl" | "thud" | "up" | "crash"; d: V3; hit?: Hit; way?: V3 };
 
 export function knockOver(n: Neighbour, way: V3, speed: number, up: number) {
   n.knock = bowl(flat(n.d, way), speed, up);
@@ -81,8 +84,10 @@ export function bump(all: Neighbour[], w: Walker, grounded: boolean, dt: number)
     const k = n.knock;
     if (!k) continue;
     const flew = flying(k);
-    n.d = tumble(n.d, k, dt);
+    const { d, hit } = tumble(n.d, k, dt);
+    n.d = d;
     n.face = flat(n.d, n.face);
+    if (hit && k.lie && flew) said.push({ kind: "crash", d, hit, way: k.way });
     if (k.lie && flew) {
       if (!flying(k)) said.push({ kind: "thud", d: n.d });
       for (const o of all)

@@ -237,7 +237,8 @@ test.describe("walking on the planet", () => {
 
   test("nothing stands in the road, in the lake or in front of a door", () => {
     const lat = (d: V3) => (Math.asin(d[2]) * 180) / Math.PI;
-    for (const { d, r } of SOLID) {
+    for (const { d, r: wide, half } of SOLID) {
+      const r = wide + half;
       expect(Math.abs(lat(d) - 15.5) - (r * 180) / Math.PI).toBeGreaterThan(2);
       for (const p of PLACES) expect(angle(d, gateOf(p)), p.id).toBeGreaterThan(r + 0.02);
       expect(angle(d, LAKE.d)).toBeGreaterThan(LAKE.r);

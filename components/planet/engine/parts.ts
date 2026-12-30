@@ -2,7 +2,8 @@ import * as THREE from "three";
 import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
-import { LAKE, angle, at, dot, height, type V3 } from "@/lib/planet/ground";
+import { LAMPS } from "@/lib/planet/garden";
+import { LAKE, angle, dot, height, type V3 } from "@/lib/planet/ground";
 import { PLACES } from "@/lib/planet/places";
 import { greenAt, open } from "@/lib/planet/land";
 import { CRATERS, dotMaterial, flowerMaterial, grassMaterial, groundMaterial } from "./shade";
@@ -76,9 +77,6 @@ export function stand(out: THREE.Matrix4, d: V3, face: V3 | null, scale: number,
   return out.setPosition(Y.multiplyScalar(1 + lift));
 }
 
-/** Street lamps, halfway between the buildings and either side of them. */
-export const LAMPS = Array.from({ length: 12 }, (_, i) => at(i * 30 + 15, 12));
-
 // ---------------------------------------------------------------- ground
 
 /** The bare ground: rock, meadow, road and shore, all in one mesh. */
@@ -110,10 +108,10 @@ export function buildGround(low: boolean) {
     craters.push(new THREE.Vector4(...d, size));
   }
   while (craters.length < CRATERS) craters.push(new THREE.Vector4(0, 0, 0, 1e-4));
-  const { material } = groundMaterial(craters, PLACES.map((p) => v(p.d)), LAMPS.map(v), !low);
+  const lamps = LAMPS.map(v), { material } = groundMaterial(craters, PLACES.map((p) => v(p.d)), lamps, !low);
   const mesh = new THREE.Mesh(g, material);
   mesh.receiveShadow = true;
-  return mesh;
+  return { mesh, lamps };
 }
 
 /** Thousands of tufts, in patches: only the patches round the visitor get drawn. */
@@ -273,11 +271,20 @@ export class Crowd {
   begin() {
     this.n = 0;
   }
+  /** Returns its number among the ones drawn, or -1 if there's no room. */
   add(m: THREE.Matrix4, color?: THREE.Color) {
-    if (this.n >= this.max) return;
+    if (this.n >= this.max) return -1;
     this.mesh.setMatrixAt(this.n, m);
     if (color) this.mesh.setColorAt(this.n, color);
-    this.n++;
+    return this.n++;
+  }
+  /** Changes one that is already there, until the next `begin`. */
+  set(i: number, m: THREE.Matrix4, color?: THREE.Color) {
+    this.mesh.setMatrixAt(i, m);
+    this.mesh.instanceMatrix.needsUpdate = true;
+    if (!color) return;
+    this.mesh.setColorAt(i, color);
+    this.mesh.instanceColor!.needsUpdate = true;
   }
   end() {
     this.mesh.count = this.n;

@@ -1,7 +1,7 @@
 import { PULL, knockOver } from "./bump";
 import { LAKE, ROAD_LAT, angle, at, dot, smooth, step, towards, unit, type V3 } from "./ground";
 import { BODY, flat } from "./land";
-import { blend, clear, floor, type Neighbour, type Walker } from "./walk";
+import { blend, clear, floor, type Hit, type Neighbour, type Walker } from "./walk";
 
 /**
  * Balls to kick about, with no graphics in it. An ordinary kick rolls and bounces. A kick at a sprint sends
@@ -25,7 +25,7 @@ export type Ball = {
   kicked: number;
   lost: number;
 };
-export type Bounce = { kind: "kick" | "boot" | "bounce" | "splash" | "incoming" | "whack" | "bowl"; d: V3; hard: number };
+export type Bounce = { kind: "kick" | "boot" | "bounce" | "splash" | "incoming" | "whack" | "bowl"; d: V3; hard: number; hit?: Hit; way?: V3 };
 
 const HOP = 0.24; // how fast something has to go to round the bend: a sprint, not a walk
 const ROUND = 1; // radians a second, on the way round
@@ -125,7 +125,7 @@ function roll(b: Ball, dt: number, said: Bounce[]) {
       const out = towards(next, off.d), into = dot(b.vel, out);
       if (into < 0) {
         b.vel = plus(b.vel, out, -1.6 * into);
-        if (-into > 0.05) said.push({ kind: "bounce", d: next, hard: Math.min(1, -into * 2) });
+        if (-into > 0.05) said.push({ kind: "bounce", d: next, hard: Math.min(1, -into * 2), hit: off.hit, way: times(out, -1) });
       }
       next = off.d;
       const still = size(b.vel);
@@ -188,7 +188,7 @@ function round(b: Ball, w: Walker, feet: number | null, dt: number, said: Bounce
       b.vel = times(flat(d, plus(lap.way, out, -1.8 * Math.min(0, into))), 0.35);
       b.up = 0.06;
       b.lap = null;
-      said.push({ kind: "bounce", d, hard: 1 });
+      said.push({ kind: "bounce", d, hard: 1, hit, way: lap.way });
     } else if (left < BALL + BODY || lap.gone > 4 * Math.PI) {
       const caught = feet !== null && feet < BACK + BALL;
       // Off the back of a head it goes up and on ahead.

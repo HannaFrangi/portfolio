@@ -1,4 +1,4 @@
-import { LAKE, ROAD_LAT, angle, at, height, noise, step, type V3 } from "./ground";
+import { LAKE, ROAD_LAT, angle, at, cross, height, noise, step, type V3 } from "./ground";
 import { TREES, flat, gateOf, greenAt, open } from "./land";
 import { PLACES } from "./places";
 
@@ -62,5 +62,21 @@ export const LILIES = shore(0.35, 0.86, 60, (h) => h < -0.026).slice(0, 15).map(
 export const wild = (n: number) =>
   spots(n * 16, (d) => open(d, 0.004) && greenAt(d) > 0.6 && height(d) < 0.045 && noise(d[0] * 6 + 5, d[1] * 6, d[2] * 6 + 2) > 0.06, n).map((d) => ({ ...plant(d, 0.006, 0.0105), tint: Math.min(0.999, Math.max(0, noise(d[0] * 3.3, d[1] * 3.3 + 6, d[2] * 3.3) * 0.9 + 0.5 + (random() - 0.5) * 0.12)) }));
 
-/** The things that are in the way, and how wide they are. */
-export const SOLID = [...BENCHES.map((p) => ({ d: p.d, r: 0.021 })), ...SIGNS.map((p) => ({ d: p.d, r: 0.003 })), ...LOGS.map((p) => ({ d: p.d, r: 0.022 })), ...ROCKS.filter((p) => p.size > 0.1).map((p) => ({ d: p.d, r: p.size * 0.13 }))];
+/** Street lamps, halfway between the buildings and either side of them. */
+export const LAMPS = Array.from({ length: 12 }, (_, i) => at(i * 30 + 15, 12));
+
+/**
+ * The things that are in the way: how wide, how tall, and for a long thin one which way it runs and how far
+ * from its middle. `i` is its place in its own list.
+ */
+export type Solid = { kind: "bench" | "sign" | "log" | "rock" | "fence" | "lamp"; i: number; d: V3; r: number; high: number; run: V3 | null; half: number };
+const solid = (kind: Solid["kind"], all: { d: V3; face?: V3 }[], r: number | ((i: number) => number), high: number, half = 0): Solid[] =>
+  all.map(({ d, face }, i) => ({ kind, i, d, r: typeof r === "number" ? r : r(i), high, run: half && face ? flat(d, cross(d, face)) : null, half }));
+export const SOLID: Solid[] = [
+  ...solid("bench", BENCHES, 0.021, 0.024),
+  ...solid("sign", SIGNS, 0.003, 0.04),
+  ...solid("log", LOGS, 0.022, 0.014),
+  ...solid("rock", ROCKS, (i) => ROCKS[i].size * 0.13, 0.014).filter((o) => ROCKS[o.i].size > 0.1),
+  ...solid("fence", FENCES, 0.0025, 0.019, 0.0185),
+  ...solid("lamp", LAMPS.map((d) => ({ d })), 0.0032, 0.075),
+];
